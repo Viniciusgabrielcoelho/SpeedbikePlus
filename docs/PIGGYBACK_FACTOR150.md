@@ -123,6 +123,26 @@ No app (`src/types/index.ts`, `src/services/ble/protocol.ts`, `src/screens/Cockp
 4. **NTC (ECT/IAT):** medir resistência a 25 °C e a 80 °C para definir `R0` e `Beta` da curva antes de converter ADC → °C.
 5. **MAP:** conferir curva de tensão → kPa do sensor original (tipicamente 0,2–4,8 V ≈ 20–250 kPa).
 
+## Alternativa com Arduino
+
+Sim, dá para usar Arduino — a escolha depende da fase:
+
+| Placa | Fase 1 (somente leitura) | Fase 2 (intervir em bico/ignição) | Observações |
+|---|---|---|---|
+| Arduino Uno / Nano (ATmega328P, 16 MHz, 8 bits) | **Serve** | **Não recomendado** | ADC 10 bits (6 canais), 2 interrupções externas, 1 UART (BLE), 2 KB RAM; captura de CKP/VSS até ~6 kHz ok, mas timing de pulso de injeção e jitter sob BLE são frágeis |
+| Arduino Mega 2560 | **Serve bem** (16 ADC, 4 UART) | **Não recomendado** | Boa para bancada e log completo; continua 8 bits/16 MHz |
+| Arduino Due (ATSAM3X8E Cortex-M3, 84 MHz, 3,3 V) | **Serve** | **Serve** (protótipo) | ADC 12 bits, timers 32 bits, 96 KB RAM; **entradas não toleram 5 V** → divisores obrigatórios |
+| Arduino Nano 33 BLE (Cortex-M0+, 64 MHz, 3,3 V) | **Serve** (BLE nativo) | Aceitável só em bancada | Sem UART separado para debug; 3,3 V |
+| ESP32 com core Arduino | **Serve** | **Serve** com isolamento de core | BLE nativo; rodar timing em core dedicado e manter Wi-Fi desligado para evitar jitter |
+
+**Recomendação prática:** para começar, **Arduino Nano + módulo HM-10 (BLE)** ou **ESP32** resolvem a Fase 1 com custo baixo e bibliotecas prontas (`attachInterrupt` para CKP/VSS, `analogRead` para TPS/MAP/IAT/ECT, `SoftwareSerial`/UART para BLE). Para a Fase 2, migrar para **Arduino Due** ou **STM32F4**, mantendo exatamente o mesmo diagrama de pass-through, condicionamento e fail-safe desta página.
+
+Restrições que não mudam com Arduino:
+- Nunca ligar 12 V direto em pino do MCU; adaptar 5 V → 3,3 V nas placas 3,3 V (Due, Nano 33 BLE).
+- CKP indutivo (VR) precisa de comparador/amplificador dedicado antes da interrupção; sinal Hall entra com divisor/clamp.
+- Alimentação do Arduino pela linha `6` requer buck 12→5 V + TVS + filtro LC + fusível (o regulador interno do Nano não aguenta o ambiente elétrico da moto).
+- Mesmo em Fase 1, manter o chicote pass-through e não interromper `6`, `1`, `28`, `8`, `3`, `26`.
+
 ## Etapas de execução
 
 1. Bancada: alimentar ECU original com fonte 12 V limitada e registrar todas as formas de onda.
