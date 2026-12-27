@@ -1,5 +1,5 @@
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -23,7 +23,6 @@ import {
 import {
   restoreMapSnapshot,
   sendMapTune,
-  type MapSendSession,
   type MapSendState,
 } from '../features/maps/mapSend';
 import { bleService } from '../services/ble';
@@ -92,7 +91,6 @@ export function MapsScreen() {
     status: 'idle',
     progress: 0,
   });
-  const sessionRef = useRef<MapSendSession>({});
   const [restoreTarget, setRestoreTarget] = useState<{
     moduleIndex: number;
     snapshot: number[];
@@ -328,10 +326,10 @@ export function MapsScreen() {
       values,
       baseline,
       getActiveMapIndex: () => telemetry.mapIndex,
-      session: sessionRef.current,
+      session: useMapsStore.getState().mapSendSession,
       onProgress: setSendState,
       onSessionChange: next => {
-        sessionRef.current = next;
+        useMapsStore.getState().setMapSendSession(next);
       },
     });
 
@@ -367,10 +365,10 @@ export function MapsScreen() {
               moduleIndex: target.moduleIndex,
               snapshot: target.snapshot,
               getActiveMapIndex: () => telemetry.mapIndex,
-              session: sessionRef.current,
+              session: useMapsStore.getState().mapSendSession,
               onProgress: setSendState,
               onSessionChange: next => {
-                sessionRef.current = next;
+                useMapsStore.getState().setMapSendSession(next);
               },
             }).then(result => {
               if (result.status === 'success') {

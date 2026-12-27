@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
+import type { MapSendSession } from '../features/maps/mapSend';
 import type { InjectionMap } from '../types';
 import { nowIso, uid } from '../utils/id';
 
@@ -89,6 +90,7 @@ function createDefaultState() {
       [map1.id]: buildIgnitionValues(2.1),
       [map2.id]: buildIgnitionValues(3.7),
     } as Record<string, number[][]>,
+    mapSendSession: {} as MapSendSession,
   };
 }
 
@@ -100,6 +102,8 @@ interface MapsState {
   activeMapId: string | null;
   /** Matriz de ignição (graus) por id de mapa; ausente em dados antigos. */
   ignitionValues: Record<string, number[][]>;
+  /** Snapshot persistido do último envio de mapa por índice do módulo. */
+  mapSendSession: MapSendSession;
   setActiveMap: (id: string) => void;
   lockMap: (id: string) => void;
   unlockMap: (id: string) => void;
@@ -121,6 +125,7 @@ interface MapsState {
   ) => void;
   replaceMatrix: (id: string, mode: MapMode, matrix: number[][]) => void;
   clearMap: (id: string) => void;
+  setMapSendSession: (session: MapSendSession) => void;
   resetMaps: () => void;
 }
 
@@ -368,6 +373,8 @@ export const useMapsStore = create<MapsState>()(
         });
       },
 
+      setMapSendSession: session => set({ mapSendSession: session }),
+
       resetMaps: () => set(createDefaultState()),
     }),
     {
@@ -413,6 +420,7 @@ export const useMapsStore = create<MapsState>()(
           ...merged,
           privateMaps: merged.privateMaps ?? [],
           ignitionValues,
+          mapSendSession: merged.mapSendSession ?? {},
           activeMapId,
         };
       },
