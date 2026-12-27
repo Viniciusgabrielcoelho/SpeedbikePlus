@@ -2,34 +2,219 @@ import { useEffect, useRef } from 'react';
 import { bleService } from '../../services/ble';
 import type { ModuleConfig } from '../../services/ble';
 import { useSettingsStore } from '../../store/useSettingsStore';
+import { useSyncStatusStore } from '../../store/useSyncStatusStore';
 
-const DEFAULT_MODULE_CONFIG: ModuleConfig = {
-  rpmLimited: false,
-  rpmLimit: 10000,
-  shiftLightEnabled: false,
-  shiftLightRpm: 9000,
-  popsEnabled: true,
-  twoStepEnabled: false,
-  twoStepIgnitionCut: 0,
-  twoStepFuelCut: 0,
-  twoStepShotInterval: 0,
-  twoStepRpm: 6000,
-};
+const OPERATION_TIMEOUT_MS = 2500;
+const EMERGENCY_DEADLINE_MS = 6000;
+const DEBOUNCE_MS = 600;
 
-/** Fila única de escrita de TFAc, compartilhada pela sincronização e recuperação. */
-let configWriteChain: Promise<void> = Promise.resolve();
-/** Timer de debounce pendente, cancelado pela recuperação de emergência. */
+type TaskPriority = 'normal' | 'emergency';
+
+interface TaskContext {
+  generation: number;
+  deviceId: string | null;
+  remainingMs: () => number;
+}
+
+interface PendingTask {
+  generation: number;
+  priority: TaskPriority;
+  context: TaskContext;
+  run: (ctx: TaskContext) => Promise<void>;
+  onDiscard: () => void;
+}
+
+interface EnqueuedTask {
+  done: Promise<void>;
+  cancel: () => void;
+}
+
+class SyncError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'SyncError';
+  }
+}
+
+/** Geração da sessão BLE atual; incrementa a cada conexão ou desconexão. */
+let sessionGeneration = 0;
+/** deviceId capturado no evento de conexão da geração atual. */
+let sessionDeviceId: string | null = null;
+/** Só uma leitura válida na geração atual autoriza gravar config completa. */
+let hasValidSessionRead = false;
+/** Última configuração confirmada pelo módulo na geração atual (null = desconhecida). */
+let lastModuleConfig: ModuleConfig | null = null;
+/** Timer de debounce pendente, cancelado por desconexão ou emergência. */
 let pendingSyncTimer: ReturnType<typeof setTimeout> | null = null;
-/** Último estado confirmado do módulo. */
-let lastModuleConfig: ModuleConfig = DEFAULT_MODULE_CONFIG;
+/** Fila serial com prioridade: emergência entra na frente das tarefas não iniciadas. */
+const pendingTasks: PendingTask[] = [];
+let draining = false;
 
-function enqueueConfigWrite(task: () => Promise<void>): Promise<void> {
-  const result = configWriteChain
-    .catch(() => undefined)
-    .then(task)
-    .catch(() => undefined);
-  configWriteChain = result;
-  return result;
+function recordSyncError(code: string, error: unknown): void {
+  const detail = error instanceof Error ? error.message : String(error);
+  const previous = useSyncStatusStore.getState().lastError;
+  // Não sobrescreve a causa específica (ex.: CONFIG_READ_NULL) com o bloqueio
+  // genérico de escrita gerado em seguida.
+  if (
+    code === 'CONFIG_READ_REQUIRED' &&
+    previous &&
+    /\[CONFIG_READ_(NULL|TIMEOUT)\]|\[CONFIG_WRITE_(NACK|TIMEOUT)\]/.test(previous)
+  ) {
+    console.warn(`[configSync][${code}]`, error);
+    return;
+  }
+  useSyncStatusStore.getState().setError(`[${code}] ${detail}`);
+  console.warn(`[configSync][${code}]`, error);
+}
+
+function timed<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  code: string,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return new Promise<T>((resolve, reject) => {
+    timer = setTimeout(
+      () =>
+        reject(new SyncError(code, `timeout após ${Math.round(timeoutMs)}ms`)),
+      Math.max(1, timeoutMs),
+    );
+    promise.then(
+      value => {
+        if (timer) clearTimeout(timer);
+        resolve(value);
+      },
+      error => {
+        if (timer) clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+function enqueueConfigWrite(
+  run: (ctx: TaskContext) => Promise<void>,
+  priority: TaskPriority = 'normal',
+  deadlineAt: number | null = null,
+): EnqueuedTask {
+  const generation = sessionGeneration;
+  const deviceId = sessionDeviceId;
+  const context: TaskContext = {
+    generation,
+    deviceId,
+    remainingMs: () =>
+      deadlineAt === null
+        ? OPERATION_TIMEOUT_MS
+        : Math.max(1, deadlineAt - Date.now()),
+  };
+  let settled = false;
+  let queued = true;
+  let resolveDone!: () => void;
+  const done = new Promise<void>(resolve => {
+    resolveDone = resolve;
+  });
+  const finish = () => {
+    if (settled) return;
+    settled = true;
+    queued = false;
+    resolveDone();
+  };
+  const task: PendingTask = {
+    generation,
+    priority,
+    context,
+    onDiscard: finish,
+    run: async ctx => {
+      queued = false;
+      if (ctx.generation !== sessionGeneration || ctx.deviceId !== sessionDeviceId) {
+        finish();
+        return;
+      }
+      try {
+        await run(ctx);
+      } catch (error) {
+        recordSyncError(
+          error instanceof SyncError
+            ? error.code
+            : priority === 'emergency'
+              ? 'EMERGENCY_FAILED'
+              : 'CONFIG_SYNC_FAILED',
+          error,
+        );
+      } finally {
+        finish();
+      }
+    },
+  };
+  if (priority === 'emergency') {
+    const firstEmergency = pendingTasks.findIndex(t => t.priority === 'emergency');
+    pendingTasks.splice(firstEmergency < 0 ? 0 : firstEmergency, 0, task);
+  } else {
+    pendingTasks.push(task);
+  }
+  void drain();
+  return {
+    done,
+    cancel: () => {
+      if (!queued) return;
+      const index = pendingTasks.indexOf(task);
+      if (index >= 0) {
+        pendingTasks.splice(index, 1);
+        task.onDiscard();
+      }
+    },
+  };
+}
+
+async function drain(): Promise<void> {
+  if (draining) return;
+  draining = true;
+  try {
+    while (pendingTasks.length > 0) {
+      const task = pendingTasks.shift()!;
+      if (task.generation !== sessionGeneration) {
+        task.onDiscard();
+        continue;
+      }
+      await task.run(task.context);
+    }
+  } finally {
+    draining = false;
+    if (pendingTasks.length > 0) {
+      void drain();
+    }
+  }
+}
+
+function clearPendingDebounce(): void {
+  if (pendingSyncTimer) {
+    clearTimeout(pendingSyncTimer);
+    pendingSyncTimer = null;
+  }
+}
+
+function invalidateSession(deviceId: string | null): void {
+  sessionGeneration += 1;
+  sessionDeviceId = deviceId;
+  hasValidSessionRead = false;
+  lastModuleConfig = null;
+  clearPendingDebounce();
+  for (const task of pendingTasks.splice(0)) {
+    task.onDiscard();
+  }
+  useSyncStatusStore.getState().reset();
+}
+
+function cancelPendingNonCriticalWrites(): void {
+  clearPendingDebounce();
+  for (let i = pendingTasks.length - 1; i >= 0; i--) {
+    if (pendingTasks[i].priority === 'emergency') continue;
+    const [task] = pendingTasks.splice(i, 1);
+    task.onDiscard();
+  }
 }
 
 function mirrorModuleConfig(config: ModuleConfig): void {
@@ -55,43 +240,61 @@ function mirrorModuleConfig(config: ModuleConfig): void {
   }));
 }
 
+async function readSessionConfig(): Promise<boolean> {
+  if (!bleService.isConnected()) {
+    recordSyncError('DISCONNECTED', new Error('módulo desconectado'));
+    return false;
+  }
+  const generation = sessionGeneration;
+  useSyncStatusStore.getState().setSyncing();
+  let ok = false;
+  const task = enqueueConfigWrite(async ctx => {
+    const config = await timed(
+      bleService.readModuleConfig(),
+      Math.min(OPERATION_TIMEOUT_MS, ctx.remainingMs()),
+      'CONFIG_READ_TIMEOUT',
+    );
+    if (ctx.generation !== sessionGeneration || ctx.deviceId !== sessionDeviceId) {
+      return;
+    }
+    if (!config) {
+      hasValidSessionRead = false;
+      lastModuleConfig = null;
+      throw new SyncError('CONFIG_READ_NULL', 'leitura de configuração retornou null');
+    }
+    hasValidSessionRead = true;
+    mirrorModuleConfig(config);
+    useSyncStatusStore.getState().setSynced();
+    ok = true;
+  });
+  await task.done;
+  return ok && generation === sessionGeneration;
+}
+
 /**
  * Mantém as configurações do app sincronizadas com o módulo real:
- * - ao conectar, lê e espelha todos os campos de TFAc;
+ * - ao conectar, captura geração/deviceId e lê todos os campos de TFAc;
  * - quando o usuário muda algo, grava com debounce na fila única;
- * - recuperação de emergência cancela o debounce e passa na frente da fila.
+ * - sem leitura válida da sessão, bloqueia escrita de config completa;
+ * - recuperação de emergência cancela pendências e passa na frente da fila.
  */
 export function useModuleConfigSync(): void {
   const connected = useRef(bleService.isConnected());
 
   useEffect(() => {
-    const syncFromModule = async () => {
-      if (!bleService.isConnected()) {
-        return;
-      }
-      connected.current = true;
-      await enqueueConfigWrite(async () => {
-        const config = await bleService.readModuleConfig();
-        if (config) {
-          mirrorModuleConfig(config);
-        }
-      });
-    };
+    connected.current = bleService.isConnected();
+    invalidateSession(null);
+    void readSessionConfig();
 
-    void syncFromModule();
-
-    const offConnection = bleService.onConnectionChange(async isConnected => {
-      connected.current = isConnected;
-      if (!isConnected) {
-        if (pendingSyncTimer) {
-          clearTimeout(pendingSyncTimer);
-          pendingSyncTimer = null;
+    const offConnection = bleService.onConnectionChange(
+      async (isConnected, device) => {
+        connected.current = isConnected;
+        invalidateSession(isConnected ? device?.id ?? null : null);
+        if (isConnected) {
+          await readSessionConfig();
         }
-        lastModuleConfig = DEFAULT_MODULE_CONFIG;
-        return;
-      }
-      await syncFromModule();
-    });
+      },
+    );
 
     const unsubscribe = useSettingsStore.subscribe((state, prevState) => {
       if (!connected.current) {
@@ -108,85 +311,170 @@ export function useModuleConfigSync(): void {
       if (!relevantChanged) {
         return;
       }
-      if (pendingSyncTimer) {
-        clearTimeout(pendingSyncTimer);
-      }
+      const generation = sessionGeneration;
+      clearPendingDebounce();
       pendingSyncTimer = setTimeout(() => {
         pendingSyncTimer = null;
-        if (!connected.current || !bleService.isConnected()) {
+        if (generation !== sessionGeneration) {
           return;
         }
+        if (!connected.current || !bleService.isConnected()) {
+          recordSyncError('DISCONNECTED', new Error('módulo desconectado'));
+          return;
+        }
+        if (!hasValidSessionRead || !lastModuleConfig) {
+          recordSyncError(
+            'CONFIG_READ_REQUIRED',
+            new Error('leitura válida da sessão ausente; escrita bloqueada'),
+          );
+          return;
+        }
+        const latest = useSettingsStore.getState();
         const next: ModuleConfig = {
           ...lastModuleConfig,
-          rpmLimited: state.rpmMaxEnabled,
-          rpmLimit: state.settings.rpmMax,
-          shiftLightEnabled: state.gearShiftAlertEnabled,
-          shiftLightRpm: state.settings.gearShiftRpm,
-          popsEnabled: state.popsEnabled,
-          twoStepEnabled: state.settings.twoStep.enabled,
-          twoStepRpm: state.settings.twoStep.rpm,
-          twoStepIgnitionCut: Math.round(state.twoStepExtras.ignitionCut * 10),
-          twoStepFuelCut: Math.round(state.twoStepExtras.fuelCut * 10),
-          twoStepShotInterval: Math.round(state.twoStepExtras.shotInterval * 10),
+          rpmLimited: latest.rpmMaxEnabled,
+          rpmLimit: latest.settings.rpmMax,
+          shiftLightEnabled: latest.gearShiftAlertEnabled,
+          shiftLightRpm: latest.settings.gearShiftRpm,
+          popsEnabled: latest.popsEnabled,
+          twoStepEnabled: latest.settings.twoStep.enabled,
+          twoStepRpm: latest.settings.twoStep.rpm,
+          twoStepIgnitionCut: Math.round(latest.twoStepExtras.ignitionCut * 10),
+          twoStepFuelCut: Math.round(latest.twoStepExtras.fuelCut * 10),
+          twoStepShotInterval: Math.round(latest.twoStepExtras.shotInterval * 10),
         };
         if (JSON.stringify(next) === JSON.stringify(lastModuleConfig)) {
           return;
         }
-        void enqueueConfigWrite(async () => {
-          if (!bleService.isConnected()) {
+        useSyncStatusStore.getState().setSyncing();
+        const task = enqueueConfigWrite(async ctx => {
+          if (!hasValidSessionRead || !lastModuleConfig) {
+            throw new SyncError(
+              'CONFIG_READ_REQUIRED',
+              'leitura válida da sessão ausente; escrita bloqueada',
+            );
+          }
+          const ok = await timed(
+            bleService.writeModuleConfig(next),
+            Math.min(OPERATION_TIMEOUT_MS, ctx.remainingMs()),
+            'CONFIG_WRITE_TIMEOUT',
+          );
+          if (ctx.generation !== sessionGeneration || ctx.deviceId !== sessionDeviceId) {
             return;
           }
-          const ok = await bleService.writeModuleConfig(next);
-          if (ok) {
-            lastModuleConfig = next;
+          if (!ok) {
+            hasValidSessionRead = false;
+            lastModuleConfig = null;
+            throw new SyncError('CONFIG_WRITE_REJECTED', 'módulo recusou a gravação (NACK)');
           }
+          lastModuleConfig = next;
+          useSyncStatusStore.getState().setSynced();
         });
-      }, 600);
+        void task.done;
+      }, DEBOUNCE_MS);
     });
 
     return () => {
       offConnection();
       unsubscribe();
-      if (pendingSyncTimer) {
-        clearTimeout(pendingSyncTimer);
-        pendingSyncTimer = null;
-      }
+      invalidateSession(null);
     };
   }, []);
 }
 
 /**
- * Desliga o Two Step direto no módulo, cancelando o debounce pendente e
- * passando na frente da fila de escritas, para recuperar o motor caso o
- * corte de giro tenha ficado ativo (moto sem força).
+ * Desliga o Two Step direto no módulo, cancelando o debounce e as escritas
+ * não críticas pendentes e passando na frente da fila, recuperando o motor
+ * caso o corte de giro tenha ficado ativo. Confirma por releitura e nunca
+ * reporta sucesso sem confirmação.
  */
 export async function emergencyDisableTwoStep(): Promise<boolean> {
   if (!bleService.isConnected()) {
+    recordSyncError('DISCONNECTED', new Error('módulo desconectado'));
     return false;
   }
-  if (pendingSyncTimer) {
-    clearTimeout(pendingSyncTimer);
-    pendingSyncTimer = null;
-  }
+  cancelPendingNonCriticalWrites();
+  useSyncStatusStore.getState().setSyncing();
+
+  const deadlineAt = Date.now() + EMERGENCY_DEADLINE_MS;
+  let expired = false;
   let confirmed = false;
-  await enqueueConfigWrite(async () => {
-    if (!bleService.isConnected()) {
-      return;
-    }
-    const current = await bleService.readModuleConfig();
-    if (!current) {
-      return;
-    }
-    const target: ModuleConfig = { ...current, twoStepEnabled: false };
-    const ok = await bleService.writeModuleConfig(target);
-    if (!ok) {
-      return;
-    }
-    const readBack = await bleService.readModuleConfig();
-    if (readBack && !readBack.twoStepEnabled) {
-      confirmed = true;
-      mirrorModuleConfig(readBack);
-    }
+  let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<void>(resolve => {
+    deadlineTimer = setTimeout(() => {
+      expired = true;
+      resolve();
+    }, EMERGENCY_DEADLINE_MS);
   });
-  return confirmed;
+
+  const task = enqueueConfigWrite(
+    async ctx => {
+      const current = await timed(
+        bleService.readModuleConfig(),
+        Math.min(OPERATION_TIMEOUT_MS, ctx.remainingMs()),
+        'EMERGENCY_READ_TIMEOUT',
+      );
+      if (expired || ctx.generation !== sessionGeneration || ctx.deviceId !== sessionDeviceId) {
+        return;
+      }
+      if (!current) {
+        hasValidSessionRead = false;
+        throw new SyncError('EMERGENCY_READ_NULL', 'leitura de configuração retornou null');
+      }
+      const target: ModuleConfig = { ...current, twoStepEnabled: false };
+      const ok = await timed(
+        bleService.writeModuleConfig(target),
+        Math.min(OPERATION_TIMEOUT_MS, ctx.remainingMs()),
+        'EMERGENCY_WRITE_TIMEOUT',
+      );
+      if (expired || ctx.generation !== sessionGeneration || ctx.deviceId !== sessionDeviceId) {
+        return;
+      }
+      if (!ok) {
+        hasValidSessionRead = false;
+        lastModuleConfig = null;
+        throw new SyncError('EMERGENCY_WRITE_REJECTED', 'módulo recusou desligar Two Step (NACK)');
+      }
+      const readBack = await timed(
+        bleService.readModuleConfig(),
+        Math.min(OPERATION_TIMEOUT_MS, ctx.remainingMs()),
+        'EMERGENCY_READBACK_TIMEOUT',
+      );
+      if (expired || ctx.generation !== sessionGeneration || ctx.deviceId !== sessionDeviceId) {
+        return;
+      }
+      if (!readBack || readBack.twoStepEnabled) {
+        hasValidSessionRead = false;
+        lastModuleConfig = null;
+        throw new SyncError('EMERGENCY_READBACK_FAILED', 'releitura não confirmou twoStepEnabled=false');
+      }
+      confirmed = true;
+      hasValidSessionRead = true;
+      mirrorModuleConfig(readBack);
+      useSyncStatusStore.getState().setSynced();
+    },
+    'emergency',
+    deadlineAt,
+  );
+
+  const result = await Promise.race([
+    task.done.then(() => confirmed),
+    deadline.then(() => false),
+  ]);
+  if (deadlineTimer) clearTimeout(deadlineTimer);
+  if (result !== true) {
+    task.cancel();
+    if (useSyncStatusStore.getState().status !== 'error') {
+      recordSyncError(
+        expired ? 'EMERGENCY_TIMEOUT' : 'EMERGENCY_FAILED',
+        new Error(
+          expired
+            ? `prazo total de ${EMERGENCY_DEADLINE_MS}ms excedido`
+            : 'não foi possível confirmar twoStepEnabled=false',
+        ),
+      );
+    }
+    return false;
+  }
+  return true;
 }
