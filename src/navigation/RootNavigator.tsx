@@ -1,6 +1,7 @@
 import {
   DarkTheme as NavigationDarkTheme,
   NavigationContainer,
+  useRoute,
   type Theme,
 } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -87,21 +88,26 @@ const tabStyles = StyleSheet.create({
 });
 
 function RouteTabIcon({
-  routeName,
   color,
   focused,
 }: {
-  routeName: keyof MainTabParamList;
   color: string;
   focused: boolean;
 }) {
-  return <TabIcon name={TAB_ICONS[routeName]} color={color} focused={focused} />;
+  const route = useRoute();
+  return (
+    <TabIcon
+      name={TAB_ICONS[route.name as keyof MainTabParamList]}
+      color={color}
+      focused={focused}
+    />
+  );
 }
 
 function MainTabs() {
   return (
     <Tab.Navigator
-      screenOptions={({ route }) => ({
+      screenOptions={{
         headerShown: false,
         tabBarActiveTintColor: colors.primary,
         tabBarInactiveTintColor: colors.muted,
@@ -118,14 +124,8 @@ function MainTabs() {
           letterSpacing: 0.6,
           textTransform: 'uppercase',
         },
-        tabBarIcon: ({ color, focused }) => (
-          <RouteTabIcon
-            routeName={route.name}
-            color={color}
-            focused={focused}
-          />
-        ),
-      })}>
+        tabBarIcon: RouteTabIcon,
+      }}>
       <Tab.Screen
         name="Dashboard"
         component={DashboardScreen}
