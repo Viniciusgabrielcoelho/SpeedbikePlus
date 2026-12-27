@@ -1,47 +1,70 @@
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Badge, Card, StatTile } from '../../components';
+import {
+  moduleBatteryPercent,
+  useBleSession,
+  voltageToPercent,
+} from '../dashboard';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { colors, spacing } from '../../theme';
-import { moduleStatusMock } from './moduleMock';
 
 export function ModuleStatusCard() {
+  const { connected, connecting, device, telemetry } = useBleSession();
   const firmwareVersion = useSettingsStore(
     state => state.moduleFirmwareVersion,
   );
 
-  const batteryLow = moduleStatusMock.motorcycleBattery < 12;
-  const moduleBatteryLow = moduleStatusMock.moduleBattery < 30;
+  const hasVoltage = connected && telemetry.battery > 0;
+  const bikeBattery = hasVoltage ? voltageToPercent(telemetry.battery) : null;
+  const moduleBattery = hasVoltage
+    ? moduleBatteryPercent(telemetry.battery)
+    : null;
 
   return (
     <Card
       title="Estado do módulo"
-      subtitle={`Nº de série ${moduleStatusMock.serial}`}>
+      subtitle={`Dispositivo ${device?.name ?? 'não conectado'}`}>
       <View style={styles.badges}>
-        <View style={styles.liveDot} />
-        <Badge label="Simulador" tone="accent" />
-        <Badge label={moduleStatusMock.hardwareRevision} tone="neutral" />
+        <View
+          style={[
+            styles.liveDot,
+            { backgroundColor: connected ? colors.success : colors.muted },
+          ]}
+        />
+        <Badge
+          label={connected ? 'Conectado' : connecting ? 'Conectando' : 'Desconectado'}
+          tone={connected ? 'success' : connecting ? 'warning' : 'neutral'}
+        />
       </View>
       <View style={styles.rule} />
       <View style={styles.grid}>
         <StatTile
           label="Bateria da moto"
-          value={moduleStatusMock.motorcycleBattery.toFixed(1)}
-          unit="V"
-          hint="Tensão da bateria do veículo"
-          tone={batteryLow ? 'warning' : 'default'}
+          value={bikeBattery !== null ? `${bikeBattery}` : '--'}
+          unit="%"
+          hint={
+            hasVoltage
+              ? `${telemetry.battery.toFixed(1)} V`
+              : 'sem leitura'
+          }
+          tone={bikeBattery !== null && bikeBattery < 30 ? 'warning' : 'default'}
         />
         <StatTile
           label="Bateria do módulo"
-          value={moduleStatusMock.moduleBattery}
+          value={moduleBattery !== null ? `${moduleBattery}` : '--'}
           unit="%"
-          hint="Carga interna do módulo"
-          tone={moduleBatteryLow ? 'warning' : 'default'}
+          hint="Estimada pela tensão"
+          tone={
+            moduleBattery !== null && moduleBattery < 30
+              ? 'warning'
+              : 'default'
+          }
         />
         <StatTile
           label="Firmware"
           value={`v${firmwareVersion}`}
-          hint="Versão instalada no módulo"
+          hint="registrado no app"
           tone="primary"
         />
       </View>
@@ -60,7 +83,6 @@ const styles = StyleSheet.create({
     width: 7,
     height: 7,
     borderRadius: 4,
-    backgroundColor: colors.primary,
   },
   rule: {
     height: 1,

@@ -2,14 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { AppState, PermissionsAndroid, Platform } from 'react-native';
 import type { PermissionInfo, PermissionStatus } from './PermissionCard';
 
-const POST_NOTIFICATIONS =
-  (PermissionsAndroid.PERMISSIONS as Record<string, string>)
-    .POST_NOTIFICATIONS ?? 'android.permission.POST_NOTIFICATIONS';
-
 const isAndroid12Plus =
   Platform.OS === 'android' && Number(Platform.Version) >= 31;
-const isAndroid13Plus =
-  Platform.OS === 'android' && Number(Platform.Version) >= 33;
 
 /** Definições fixas; o status é consultado no sistema. */
 const PERMISSION_DEFINITIONS: Omit<PermissionInfo, 'status'>[] = [
@@ -30,15 +24,6 @@ const PERMISSION_DEFINITIONS: Omit<PermissionInfo, 'status'>[] = [
       'A localização ajuda a encontrar módulos SpeedBike por perto durante a busca.',
     blockedMessage:
       'Você bloqueou o acesso à localização. Vá até as configurações para ativá-la.',
-  },
-  {
-    id: 'notifications',
-    title: 'Notificações',
-    icon: 'bell',
-    description:
-      'Avisamos sobre troca de marcha, bateria fraca e atualizações do módulo.',
-    blockedMessage:
-      'Você bloqueou as notificações. Vá até as configurações para ativá-las.',
   },
 ];
 
@@ -71,11 +56,6 @@ async function statusOf(id: string): Promise<PermissionStatus> {
       return (await check(PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION))
         ? 'granted'
         : 'denied';
-    case 'notifications':
-      if (isAndroid13Plus) {
-        return (await check(POST_NOTIFICATIONS)) ? 'granted' : 'denied';
-      }
-      return 'granted';
     default:
       return 'denied';
   }

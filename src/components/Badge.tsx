@@ -19,9 +19,9 @@ const palette: Record<
     text: colors.muted,
   },
   success: {
-    background: colors.primaryMuted,
-    border: 'rgba(225, 29, 72, 0.35)',
-    text: colors.primary,
+    background: colors.successMuted,
+    border: 'rgba(0, 230, 118, 0.35)',
+    text: colors.success,
   },
   warning: {
     background: colors.warningMuted,

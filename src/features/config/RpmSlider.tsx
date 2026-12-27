@@ -1,5 +1,5 @@
 import React from 'react';
-import { StyleSheet, Text, View, type ViewStyle } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { SliderRow } from '../../components';
 import { colors, spacing, typography } from '../../theme';
@@ -17,16 +17,6 @@ interface RpmSliderProps {
 }
 
 const MARK_COUNT = 4;
-
-function markAlignment(index: number, total: number): ViewStyle['alignItems'] {
-  if (index === 0) {
-    return 'flex-start';
-  }
-  if (index === total - 1) {
-    return 'flex-end';
-  }
-  return 'center';
-}
 
 /**
  * Slider de RPM com escala de marcações abaixo: cada marca acende quando o
@@ -66,7 +56,26 @@ export function RpmSlider({
               key={mark}
               style={[
                 styles.markItem,
-                { alignItems: markAlignment(index, marks.length) },
+                {
+                  left:
+                    `${(index / Math.max(1, marks.length - 1)) * 100}%` as `${number}%`,
+                  alignItems:
+                    index === 0
+                      ? 'flex-start'
+                      : index === marks.length - 1
+                        ? 'flex-end'
+                        : 'center',
+                  transform: [
+                    {
+                      translateX:
+                        index === 0
+                          ? '0%'
+                          : index === marks.length - 1
+                            ? '-100%'
+                            : '-50%',
+                    },
+                  ],
+                },
               ]}>
               <View
                 style={[
@@ -106,11 +115,13 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
   },
   marks: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+    height: 30,
     marginTop: -spacing.xs,
   },
   markItem: {
+    position: 'absolute',
+    top: 0,
+    width: 54,
     gap: 3,
   },
   tick: {

@@ -70,7 +70,7 @@ export function batteryStatTone(
 export function batteryColor(health: BatteryHealth): string {
   switch (health) {
     case 'Boa':
-      return colors.primary;
+      return colors.success;
     case 'Atenção':
       return colors.warning;
     default:

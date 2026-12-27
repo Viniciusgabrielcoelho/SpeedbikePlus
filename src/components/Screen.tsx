@@ -57,7 +57,7 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.bg,
   },
-  /** Halo verde de instrumento no topo, atrás do conteúdo. */
+  /** Halo de instrumento no topo, atrás do conteúdo. */
   ambient: {
     position: 'absolute',
     top: -180,

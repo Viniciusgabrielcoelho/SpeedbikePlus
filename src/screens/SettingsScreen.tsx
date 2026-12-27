@@ -8,6 +8,8 @@ import {
 } from '../features/account';
 import { useAuthStore, type AppPreferences } from '../store/useAuthStore';
 import { useDeviceStore } from '../store/useDeviceStore';
+import { useGarageStore } from '../store/useGarageStore';
+import { useMaintenanceStore } from '../store/useMaintenanceStore';
 import { useHistoryStore } from '../store/useHistoryStore';
 import { useMapsStore } from '../store/useMapsStore';
 import { useSecurityStore } from '../store/useSecurityStore';
@@ -81,7 +83,7 @@ export function SettingsScreen() {
   const confirmClearData = () => {
     Alert.alert(
       'Limpar dados do app',
-      'Isso apaga mapas, histórico, PIN, preferências, módulo conectado e sua conta local. Você voltará para a tela de login. Esta ação não pode ser desfeita.',
+      'Isso apaga mapas, histórico, garagem, manutenção, PIN, preferências, módulo conectado e sua conta local. Você voltará para a tela de login. Esta ação não pode ser desfeita.',
       [
         { text: 'Cancelar', style: 'cancel' },
         {
@@ -93,6 +95,12 @@ export function SettingsScreen() {
             resetSecurity();
             resetDevice();
             clearHistory();
+            useGarageStore.setState({ motorcycles: [] });
+            useMaintenanceStore.setState({
+              schedules: [],
+              records: [],
+              odometers: {},
+            });
             resetAccountData();
           },
         },

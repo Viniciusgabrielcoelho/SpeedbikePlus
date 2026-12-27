@@ -29,8 +29,8 @@ export function CockpitBottomBar({
   style,
 }: CockpitBottomBarProps) {
   const mediaEnabled = Boolean(mediaState?.available && onMediaToggle);
-  const title = mediaState?.title || 'Sem mídia ativa';
-  const artist = mediaState?.artist || 'Controle indisponível';
+  const title = mediaState?.title || 'Nenhuma mídia ativa';
+  const artist = mediaState?.artist || 'Acesso a notificações desligado';
 
   const openPhone = async () => {
     try {
@@ -75,7 +75,7 @@ export function CockpitBottomBar({
               onPress={onEnableMedia}
               style={styles.mediaHintWrap}>
               <Text style={styles.mediaHint} numberOfLines={1}>
-                Controle de mídia: ativar nas opções
+                Ativar controle de mídia
               </Text>
             </Pressable>
           ) : null}

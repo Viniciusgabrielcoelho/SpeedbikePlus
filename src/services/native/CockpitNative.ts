@@ -33,19 +33,31 @@ const UNAVAILABLE_MEDIA_STATE: CockpitMediaState = {
 export const CockpitNative = {
   async lockPortrait(): Promise<void> {
     if (cockpitModule) {
-      await cockpitModule.lockPortrait();
+      try {
+        await cockpitModule.lockPortrait();
+      } catch {
+        // Activity pode ter mudado durante a troca de aba.
+      }
     }
   },
 
   async lockLandscape(): Promise<void> {
     if (cockpitModule) {
-      await cockpitModule.lockLandscape();
+      try {
+        await cockpitModule.lockLandscape();
+      } catch {
+        // Activity pode ter mudado durante a troca de aba.
+      }
     }
   },
 
   async unlockOrientation(): Promise<void> {
     if (cockpitModule) {
-      await cockpitModule.unlockOrientation();
+      try {
+        await cockpitModule.unlockOrientation();
+      } catch {
+        // Activity pode ter mudado durante a troca de aba.
+      }
     }
   },
 
@@ -79,7 +91,11 @@ export const CockpitNative = {
 
   async openNotificationAccessSettings(): Promise<void> {
     if (cockpitModule) {
-      await cockpitModule.openNotificationAccessSettings();
+      try {
+        await cockpitModule.openNotificationAccessSettings();
+      } catch {
+        // ROM sem tela de acesso a notificações.
+      }
     }
   },
 

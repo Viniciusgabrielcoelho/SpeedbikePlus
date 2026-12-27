@@ -77,7 +77,7 @@ export function ButtonMappingCard() {
           color={colors.muted}
         />
         <Text style={styles.note}>
-          As funções são aplicadas direto no módulo: o botão executa a ação
+          Mapeamento salvo no app; ainda não enviado ao módulo. O botão executa a ação
           mesmo com o aplicativo fechado.
         </Text>
       </View>

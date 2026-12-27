@@ -64,8 +64,12 @@ export const useSecurityStore = create<SecurityState>()(
       },
 
       verifyPin: pin => {
-        const { pinHash } = get();
-        if (!pinHash || !isValidPin(pin)) {
+        const { pinHash, lockedUntil } = get();
+        if (
+          !pinHash ||
+          !isValidPin(pin) ||
+          (lockedUntil !== null && Date.now() < lockedUntil)
+        ) {
           return false;
         }
         return pinHash === hashPin(pin);
@@ -106,7 +110,7 @@ export const useSecurityStore = create<SecurityState>()(
       lock: () => set({ locked: true }),
 
       changePin: (currentPin, nextPin) => {
-        if (!get().verifyPin(currentPin) || !isValidPin(nextPin)) {
+        if (!get().unlock(currentPin) || !isValidPin(nextPin)) {
           return false;
         }
         set({

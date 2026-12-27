@@ -1,7 +1,16 @@
 import { useFocusEffect } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AppState, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import {
+  AppState,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import Ionicons from 'react-native-vector-icons/Ionicons';
 import {
   CockpitBottomBar,
   CockpitMapCard,
@@ -13,11 +22,13 @@ import {
 } from '../features/cockpit';
 import type { CockpitMediaState } from '../features/cockpit/types';
 import { probeToLambda } from '../features/dashboard/afr';
-import { moduleBatteryPercent, useBleSession } from '../features/dashboard';
+import { useBleSession, voltageToPercent } from '../features/dashboard';
 import { CockpitNative } from '../services/native/CockpitNative';
+import { useAlertsStore } from '../store/useAlertsStore';
 import { useSettingsStore } from '../store/useSettingsStore';
-import { spacing } from '../theme';
 import { cockpitColors } from '../features/cockpit/palette';
+import { useTelemetryRecorder } from '../features/cockpit/useTelemetryRecorder';
+import { spacing } from '../theme';
 
 const EMPTY_MEDIA: CockpitMediaState = {
   title: 'Sem mídia ativa',
@@ -31,6 +42,8 @@ export function CockpitScreen() {
   const { width } = useWindowDimensions();
   const { connected, connecting, telemetry } = useBleSession();
   const settings = useSettingsStore(state => state.settings);
+  const activeAlert = useAlertsStore(state => state.active);
+  const recorder = useTelemetryRecorder();
 
   const [time, setTime] = useState(() => formatClock());
   const [mediaState, setMediaState] = useState<CockpitMediaState>(EMPTY_MEDIA);
@@ -100,7 +113,7 @@ export function CockpitScreen() {
   const batteryPercent = useMemo(
     () =>
       connected && telemetry.battery > 0
-        ? moduleBatteryPercent(telemetry.battery)
+        ? voltageToPercent(telemetry.battery)
         : null,
     [connected, telemetry.battery],
   );
@@ -143,6 +156,30 @@ export function CockpitScreen() {
           <View style={styles.bgSideFilete} />
         </View>
 
+        {activeAlert ? (
+          <View
+            style={[
+              styles.alertBanner,
+              {
+                borderColor:
+                  activeAlert.severity === 'danger'
+                    ? cockpitColors.red
+                    : cockpitColors.amber,
+              },
+            ]}>
+            <Ionicons
+              name="alert-triangle"
+              size={15}
+              color={
+                activeAlert.severity === 'danger'
+                  ? cockpitColors.red
+                  : cockpitColors.amber
+              }
+            />
+            <Text style={styles.alertText}>{activeAlert.message}</Text>
+          </View>
+        ) : null}
+
         <CockpitTopBar
           time={time}
           connected={connected}
@@ -171,6 +208,33 @@ export function CockpitScreen() {
             temperature={telemetry.temperature}
           />
           <CockpitBottomBar {...mediaProps} stacked />
+          <Pressable
+            accessibilityRole="button"
+            disabled={!connected}
+            onPress={
+              recorder.recording
+                ? () => void recorder.stopAndShare()
+                : recorder.start
+            }
+            style={({ pressed }) => [
+              styles.recordButton,
+              recorder.recording && styles.recordButtonActive,
+              !connected && styles.recordButtonDisabled,
+              pressed && connected && styles.recordButtonPressed,
+            ]}>
+            <Ionicons
+              name={recorder.recording ? 'stop-circle' : 'recording-outline'}
+              size={15}
+              color={
+                recorder.recording ? cockpitColors.red : cockpitColors.textSoft
+              }
+            />
+            <Text style={styles.recordText}>
+              {recorder.recording
+                ? `Parar e compartilhar (${recorder.count})`
+                : 'Gravar telemetria'}
+            </Text>
+          </Pressable>
         </ScrollView>
       </View>
     </SafeAreaView>
@@ -255,5 +319,48 @@ const styles = StyleSheet.create({
   content: {
     gap: spacing.sm + 2,
     paddingBottom: spacing.lg,
+  },
+  alertBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: 12,
+    backgroundColor: cockpitColors.surface,
+    borderWidth: 1,
+  },
+  alertText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '800',
+    color: cockpitColors.text,
+  },
+  recordButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    minHeight: 40,
+    paddingHorizontal: spacing.md,
+    borderRadius: 12,
+    backgroundColor: cockpitColors.surface,
+    borderWidth: 1,
+    borderColor: cockpitColors.borderStrong,
+  },
+  recordButtonActive: {
+    borderColor: cockpitColors.red,
+    backgroundColor: cockpitColors.redMuted,
+  },
+  recordButtonDisabled: {
+    opacity: 0.45,
+  },
+  recordButtonPressed: {
+    opacity: 0.75,
+  },
+  recordText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: cockpitColors.textSoft,
   },
 });

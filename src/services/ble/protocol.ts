@@ -120,6 +120,9 @@ export function buildMessage(
   operation: number,
   command: number,
 ): number[] {
+  if (payload.length > 0xff || payload.length + 6 > 249) {
+    throw new Error(`Payload do frame TF grande demais (${payload.length} bytes).`);
+  }
   const body = [...FRAME_HEADER, operation, command, payload.length, ...payload];
   return [...body, computeChecksum(body)];
 }
@@ -196,7 +199,7 @@ export interface ModuleInformation {
 
 /** TFAI (36 bytes): modelo(4), software(4), hardware(3), lote(10), série(14), ambiente(1). */
 export function parseInformation(payload: readonly number[]): ModuleInformation | null {
-  if (payload.length < 34) {
+  if (payload.length < 36) {
     return null;
   }
   const dot = '.';
@@ -413,14 +416,21 @@ export function buildMapPayload(options: {
 }): number[] {
   const type = options.kind === 'ignition' ? 1 : 0;
   const currentMap = options.currentMap ?? 0;
+  const invalid = options.map.find(value => !Number.isInteger(value) || value < 0 || value > 155);
+  if (invalid !== undefined) {
+    throw new Error(`Célula de mapa fora da faixa 0..155: ${invalid}.`);
+  }
   return [type, currentMap, ...options.map.map(value => value + 100)];
 }
 
 /** Payload de senha para autenticação: [12, ...dígitos]. */
 export function buildPasswordAuthPayload(password: string): number[] {
+  if (!/^\d{4,6}$/.test(password)) {
+    throw new Error('Senha do módulo deve ter 4 a 6 dígitos.');
+  }
   return [
     PASSWORD_AUTH_CODE,
-    ...password.split('').map(digit => Number.parseInt(digit, 10) || 0),
+    ...password.split('').map(digit => Number.parseInt(digit, 10)),
   ];
 }
 

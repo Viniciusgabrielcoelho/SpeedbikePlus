@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { bleService } from '../../services/ble';
 import { useDeviceStore } from '../../store/useDeviceStore';
 import { useHistoryStore } from '../../store/useHistoryStore';
@@ -23,12 +23,32 @@ export function useBleSession() {
   const [lastResponse, setLastResponse] = useState<string | null>(null);
   const [moduleAuthRequired, setModuleAuthRequired] = useState(false);
   const [authenticatingModule, setAuthenticatingModule] = useState(false);
+  const authTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const scheduleAuthCheck = useCallback(() => {
+    if (authTimer.current) {
+      clearTimeout(authTimer.current);
+    }
+    authTimer.current = setTimeout(() => {
+      authTimer.current = null;
+      if (
+        bleService.isConnected() &&
+        !bleService.hasRecentTelemetry(4000)
+      ) {
+        setModuleAuthRequired(true);
+      }
+    }, 3500);
+  }, []);
 
   useEffect(() => {
     const offTelemetry = bleService.onTelemetry(setTelemetry);
     const offConnection = bleService.onConnectionChange((connected, info) => {
       setConnectedDevice(connected ? info : null);
       if (!connected) {
+        if (authTimer.current) {
+          clearTimeout(authTimer.current);
+          authTimer.current = null;
+        }
         resetTelemetry();
         setLastResponse(null);
         setModuleAuthRequired(false);
@@ -36,17 +56,17 @@ export function useBleSession() {
       }
       // Vale para qualquer caminho de conexão (Painel ou Dispositivos):
       // se a telemetria não começar, o módulo pode exigir senha.
-      setTimeout(() => {
-        if (!bleService.hasRecentTelemetry(4000)) {
-          setModuleAuthRequired(true);
-        }
-      }, 3500);
+      scheduleAuthCheck();
     });
     return () => {
       offTelemetry();
       offConnection();
+      if (authTimer.current) {
+        clearTimeout(authTimer.current);
+        authTimer.current = null;
+      }
     };
-  }, [resetTelemetry, setConnectedDevice, setTelemetry]);
+  }, [resetTelemetry, scheduleAuthCheck, setConnectedDevice, setTelemetry]);
 
   const connect = useCallback(
     async (deviceId: string): Promise<boolean> => {
@@ -72,11 +92,7 @@ export function useBleSession() {
           }
         }
         // Sem telemetria em alguns segundos: pede a senha (se ainda não).
-        setTimeout(() => {
-          if (!bleService.hasRecentTelemetry(4000)) {
-            setModuleAuthRequired(true);
-          }
-        }, 3500);
+        scheduleAuthCheck();
         return true;
       } catch (cause) {
         setError(
@@ -89,7 +105,7 @@ export function useBleSession() {
         setConnecting(false);
       }
     },
-    [addEntry, setConnectedDevice],
+    [addEntry, scheduleAuthCheck, setConnectedDevice],
   );
 
   /** Fecha o pedido de senha do módulo sem autenticar. */

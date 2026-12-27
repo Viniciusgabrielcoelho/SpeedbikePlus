@@ -226,10 +226,10 @@ export function ConfigScreen() {
             emergencyStatus === 'sending'
               ? 'Desligando Two Step...'
               : emergencyStatus === 'ok'
-                ? 'Two Step desligado no módulo'
+                ? 'Two Step desligado'
                 : emergencyStatus === 'error'
-                  ? 'Módulo desconectado'
-                  : 'Desligar Two Step agora (recuperação)'
+                  ? 'Conecte o módulo'
+                  : 'Desligar Two Step'
           }
           variant="danger"
           disabled={emergencyStatus === 'sending'}
@@ -347,8 +347,8 @@ export function ConfigScreen() {
         <View style={styles.footerRule} />
         <Text style={styles.footerOverline}>Ajustes locais</Text>
         <Text style={screenStyles.note}>
-          Estes valores são salvos no aplicativo. O envio ao módulo depende do
-          protocolo BLE, que ainda está em validação.
+          Estes valores são salvos no aplicativo e sincronizados com o módulo
+          conectado via BLE (comando TFWc).
         </Text>
       </View>
     </Screen>

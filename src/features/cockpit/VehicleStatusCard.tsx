@@ -1,7 +1,7 @@
 import React from 'react';
 import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import Ionicons from 'react-native-vector-icons/Ionicons';
-import { moduleBatteryPercent } from '../dashboard/battery';
+import { voltageToPercent } from '../dashboard/battery';
 import { radius, spacing } from '../../theme';
 import { CockpitCard } from './CockpitCard';
 import { cockpitColors, cockpitTypography } from './palette';
@@ -13,7 +13,7 @@ interface VehicleStatusCardProps {
   style?: StyleProp<ViewStyle>;
 }
 
-/** Status real do veículo: tensão da bateria e temperatura do óleo. */
+/** Status real do veículo: tensão da bateria e temperatura do motor (ECT). */
 export function VehicleStatusCard({
   connected,
   voltage,
@@ -22,7 +22,7 @@ export function VehicleStatusCard({
 }: VehicleStatusCardProps) {
   const hasBattery = connected && voltage > 0;
   const hasTemperature = connected && temperature > 0;
-  const batteryPercent = hasBattery ? moduleBatteryPercent(voltage) : null;
+  const batteryPercent = hasBattery ? voltageToPercent(voltage) : null;
 
   return (
     <CockpitCard title="VEHICLE STATUS" style={style} contentStyle={styles.tiles}>
@@ -56,12 +56,12 @@ export function VehicleStatusCard({
           />
         </View>
         <View style={styles.tileText}>
-          <Text style={styles.tileLabel}>TEMPERATURA</Text>
+          <Text style={styles.tileLabel}>TEMPERATURA DO MOTOR</Text>
           <Text style={styles.tileValue}>
             {hasTemperature ? `${Math.round(temperature)} °C` : '--'}
           </Text>
           <Text style={styles.tileHint} numberOfLines={1}>
-            {hasTemperature ? 'óleo do motor' : 'sem leitura'}
+            {hasTemperature ? 'sensor ECT' : 'sem leitura'}
           </Text>
         </View>
       </View>

@@ -8,8 +8,8 @@ import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.net.Uri
 import android.provider.Settings
-import android.view.KeyEvent
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -58,13 +58,7 @@ class CockpitModule(reactContext: ReactApplicationContext) :
     } catch (e: Exception) {
       null
     }
-    val isPlaying = try {
-      val playbackState = controller.playbackState?.state
-      playbackState == PlaybackState.STATE_PLAYING ||
-          playbackState == PlaybackState.STATE_BUFFERING
-    } catch (e: Exception) {
-      false
-    }
+    val isPlaying = isPlaying(controller)
 
     state.putBoolean("available", true)
     state.putString("title", metadata?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: "")
@@ -75,17 +69,27 @@ class CockpitModule(reactContext: ReactApplicationContext) :
 
   @ReactMethod
   fun togglePlay(promise: Promise) {
-    promise.resolve(dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
+    promise.resolve(dispatchMediaAction { controller, playing ->
+      val controls = controller.transportControls
+      if (playing) controls.pause() else controls.play()
+      true
+    })
   }
 
   @ReactMethod
   fun skipNext(promise: Promise) {
-    promise.resolve(dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT))
+    promise.resolve(dispatchMediaAction { controller, _ ->
+      controller.transportControls.skipToNext()
+      true
+    })
   }
 
   @ReactMethod
   fun skipPrevious(promise: Promise) {
-    promise.resolve(dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS))
+    promise.resolve(dispatchMediaAction { controller, _ ->
+      controller.transportControls.skipToPrevious()
+      true
+    })
   }
 
   @ReactMethod
@@ -96,7 +100,15 @@ class CockpitModule(reactContext: ReactApplicationContext) :
       reactApplicationContext.startActivity(intent)
       promise.resolve(null)
     } catch (e: Exception) {
-      promise.reject("SETTINGS_ERROR", e.message, e)
+      try {
+        val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+        fallback.data = Uri.parse("package:${reactApplicationContext.packageName}")
+        fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        reactApplicationContext.startActivity(fallback)
+        promise.resolve(null)
+      } catch (fallbackError: Exception) {
+        promise.reject("SETTINGS_ERROR", fallbackError.message, fallbackError)
+      }
     }
   }
 
@@ -130,13 +142,25 @@ class CockpitModule(reactContext: ReactApplicationContext) :
           reactApplicationContext.contentResolver,
           "enabled_notification_listeners",
       )
-      !enabled.isNullOrBlank() && enabled.contains(listenerComponent().flattenToString())
+      val target = listenerComponent().flattenToString()
+      !enabled.isNullOrBlank() &&
+          enabled.split(':').any { it.trim().equals(target, ignoreCase = true) }
     } catch (e: Exception) {
       false
     }
   }
 
-  /** Retorna a sessão em reprodução (ou a primeira ativa), se houver acesso. */
+  private fun isPlaying(controller: MediaController): Boolean {
+    val playbackState = try {
+      controller.playbackState?.state
+    } catch (e: Exception) {
+      null
+    }
+    return playbackState == PlaybackState.STATE_PLAYING ||
+        playbackState == PlaybackState.STATE_BUFFERING
+  }
+
+  /** Retorna a sessão em reprodução (ou a primeira ativa), liberando as demais. */
   private fun activeController(): MediaController? {
     if (!hasNotificationAccess()) {
       return null
@@ -145,16 +169,7 @@ class CockpitModule(reactContext: ReactApplicationContext) :
       val manager = reactApplicationContext.getSystemService(Context.MEDIA_SESSION_SERVICE)
           as? MediaSessionManager ?: return null
       val sessions = manager.getActiveSessions(listenerComponent())
-      val playing = sessions.firstOrNull { session ->
-        val playbackState = try {
-          session.playbackState?.state
-        } catch (e: Exception) {
-          null
-        }
-        playbackState == PlaybackState.STATE_PLAYING ||
-            playbackState == PlaybackState.STATE_BUFFERING
-      }
-      playing ?: sessions.firstOrNull()
+      sessions.firstOrNull { isPlaying(it) } ?: sessions.firstOrNull()
     } catch (e: SecurityException) {
       null
     } catch (e: Exception) {
@@ -162,12 +177,14 @@ class CockpitModule(reactContext: ReactApplicationContext) :
     }
   }
 
-  private fun dispatchMediaKey(keyCode: Int): Boolean {
+  /** Usa TransportControls (evita toggle duplo de ACTION_DOWN + ACTION_UP). */
+  private fun dispatchMediaAction(
+      action: (controller: MediaController, playing: Boolean) -> Unit,
+  ): Boolean {
     val controller = activeController() ?: return false
     return try {
-      val down = controller.dispatchMediaButtonEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
-      val up = controller.dispatchMediaButtonEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
-      down || up
+      action(controller, isPlaying(controller))
+      true
     } catch (e: SecurityException) {
       false
     } catch (e: Exception) {

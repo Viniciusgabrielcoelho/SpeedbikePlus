@@ -15,7 +15,7 @@ interface OptionChipsProps<T extends string> {
   disabled?: boolean;
 }
 
-/** Chips de escolha única; o selecionado ganha borda verde e um check. */
+/** Chips de escolha única; o selecionado ganha borda de destaque e um check. */
 export function OptionChips<T extends string>({
   options,
   value,

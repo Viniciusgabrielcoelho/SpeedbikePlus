@@ -16,77 +16,81 @@ const DEFAULT_MODULE_CONFIG: ModuleConfig = {
   twoStepRpm: 6000,
 };
 
+/** Fila única de escrita de TFAc, compartilhada pela sincronização e recuperação. */
+let configWriteChain: Promise<void> = Promise.resolve();
+/** Timer de debounce pendente, cancelado pela recuperação de emergência. */
+let pendingSyncTimer: ReturnType<typeof setTimeout> | null = null;
+/** Último estado confirmado do módulo. */
+let lastModuleConfig: ModuleConfig = DEFAULT_MODULE_CONFIG;
+
+function enqueueConfigWrite(task: () => Promise<void>): Promise<void> {
+  const result = configWriteChain
+    .catch(() => undefined)
+    .then(task)
+    .catch(() => undefined);
+  configWriteChain = result;
+  return result;
+}
+
+function mirrorModuleConfig(config: ModuleConfig): void {
+  lastModuleConfig = config;
+  useSettingsStore.setState(state => ({
+    rpmMaxEnabled: config.rpmLimited,
+    gearShiftAlertEnabled: config.shiftLightEnabled,
+    popsEnabled: config.popsEnabled,
+    settings: {
+      ...state.settings,
+      rpmMax: config.rpmLimit,
+      gearShiftRpm: config.shiftLightRpm,
+      twoStep: {
+        enabled: config.twoStepEnabled,
+        rpm: config.twoStepRpm,
+      },
+    },
+    twoStepExtras: {
+      ignitionCut: config.twoStepIgnitionCut / 10,
+      fuelCut: config.twoStepFuelCut / 10,
+      shotInterval: config.twoStepShotInterval / 10,
+    },
+  }));
+}
+
 /**
  * Mantém as configurações do app sincronizadas com o módulo real:
- * - ao conectar, lê a configuração atual do módulo;
- * - quando o usuário muda algo (RPM máximo, shiftlight, Two Step, pops),
- *   grava a configuração mesclada no módulo (com debounce).
- *
- * Deve ser montado uma única vez, na raiz do app, para valer em qualquer tela
- * (a conexão pode acontecer antes de a aba Config ser aberta).
- * Todos os campos de TFAc são espelhados do módulo na conexão, inclusive
- * Two Step, limites e cortes, para o app nunca sobrescrever o estado real
- * do módulo com um estado local defasado.
+ * - ao conectar, lê e espelha todos os campos de TFAc;
+ * - quando o usuário muda algo, grava com debounce na fila única;
+ * - recuperação de emergência cancela o debounce e passa na frente da fila.
  */
 export function useModuleConfigSync(): void {
-  const moduleConfig = useRef<ModuleConfig>(DEFAULT_MODULE_CONFIG);
   const connected = useRef(bleService.isConnected());
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    // Gravações em série: uma escrita só começa após a anterior terminar,
-    // evitando que respostas fora de ordem sobrescrevam configuração nova.
-    let writeChain: Promise<void> = Promise.resolve();
-
     const syncFromModule = async () => {
       if (!bleService.isConnected()) {
         return;
       }
       connected.current = true;
-      try {
+      await enqueueConfigWrite(async () => {
         const config = await bleService.readModuleConfig();
-        if (!config) {
-          return;
+        if (config) {
+          mirrorModuleConfig(config);
         }
-        moduleConfig.current = config;
-        // O módulo é a fonte da verdade: o estado local precisa espelhar
-        // TODOS os campos de TFAc, inclusive Two Step e limites de RPM.
-        // Sem isso, mexer num slider pode reativar um Two Step que estava
-        // ligado no módulo (ou desligar um que o usuário ativou pelo botão
-        // físico), deixando o motor cortado em rotação baixa.
-        useSettingsStore.setState(state => ({
-          rpmMaxEnabled: config.rpmLimited,
-          gearShiftAlertEnabled: config.shiftLightEnabled,
-          popsEnabled: config.popsEnabled,
-          settings: {
-            ...state.settings,
-            rpmMax: config.rpmLimit,
-            gearShiftRpm: config.shiftLightRpm,
-            twoStep: {
-              enabled: config.twoStepEnabled,
-              rpm: config.twoStepRpm,
-            },
-          },
-          // Cortes do Two Step: o módulo guarda em décimos (40 = 4.0).
-          twoStepExtras: {
-            ignitionCut: config.twoStepIgnitionCut / 10,
-            fuelCut: config.twoStepFuelCut / 10,
-            shotInterval: config.twoStepShotInterval / 10,
-          },
-        }));
-      } catch {
-        // Módulo pode não responder à leitura; segue com o padrão.
-      }
+      });
     };
 
-    // Conexão pode já existir quando o app monta (ex.: reconexão rápida).
     void syncFromModule();
 
     const offConnection = bleService.onConnectionChange(async isConnected => {
       connected.current = isConnected;
-      if (isConnected) {
-        await syncFromModule();
+      if (!isConnected) {
+        if (pendingSyncTimer) {
+          clearTimeout(pendingSyncTimer);
+          pendingSyncTimer = null;
+        }
+        lastModuleConfig = DEFAULT_MODULE_CONFIG;
+        return;
       }
+      await syncFromModule();
     });
 
     const unsubscribe = useSettingsStore.subscribe((state, prevState) => {
@@ -104,12 +108,16 @@ export function useModuleConfigSync(): void {
       if (!relevantChanged) {
         return;
       }
-      if (timer.current) {
-        clearTimeout(timer.current);
+      if (pendingSyncTimer) {
+        clearTimeout(pendingSyncTimer);
       }
-      timer.current = setTimeout(() => {
+      pendingSyncTimer = setTimeout(() => {
+        pendingSyncTimer = null;
+        if (!connected.current || !bleService.isConnected()) {
+          return;
+        }
         const next: ModuleConfig = {
-          ...moduleConfig.current,
+          ...lastModuleConfig,
           rpmLimited: state.rpmMaxEnabled,
           rpmLimit: state.settings.rpmMax,
           shiftLightEnabled: state.gearShiftAlertEnabled,
@@ -121,16 +129,16 @@ export function useModuleConfigSync(): void {
           twoStepFuelCut: Math.round(state.twoStepExtras.fuelCut * 10),
           twoStepShotInterval: Math.round(state.twoStepExtras.shotInterval * 10),
         };
-        // Eco da leitura do módulo não deve gerar escrita de volta.
-        if (JSON.stringify(next) === JSON.stringify(moduleConfig.current)) {
+        if (JSON.stringify(next) === JSON.stringify(lastModuleConfig)) {
           return;
         }
-        writeChain = writeChain.then(async () => {
-          try {
-            await bleService.writeModuleConfig(next);
-            moduleConfig.current = next;
-          } catch {
-            // Sem conexão no momento da escrita: o valor fica salvo no app.
+        void enqueueConfigWrite(async () => {
+          if (!bleService.isConnected()) {
+            return;
+          }
+          const ok = await bleService.writeModuleConfig(next);
+          if (ok) {
+            lastModuleConfig = next;
           }
         });
       }, 600);
@@ -139,36 +147,46 @@ export function useModuleConfigSync(): void {
     return () => {
       offConnection();
       unsubscribe();
-      if (timer.current) {
-        clearTimeout(timer.current);
+      if (pendingSyncTimer) {
+        clearTimeout(pendingSyncTimer);
+        pendingSyncTimer = null;
       }
     };
   }, []);
 }
 
 /**
- * Desliga o Two Step direto no módulo, sem debounce, para recuperar o motor
- * caso o corte de giro tenha ficado ativo (moto sem força).
+ * Desliga o Two Step direto no módulo, cancelando o debounce pendente e
+ * passando na frente da fila de escritas, para recuperar o motor caso o
+ * corte de giro tenha ficado ativo (moto sem força).
  */
 export async function emergencyDisableTwoStep(): Promise<boolean> {
   if (!bleService.isConnected()) {
     return false;
   }
-  const current = await bleService.readModuleConfig();
-  if (!current) {
-    return false;
+  if (pendingSyncTimer) {
+    clearTimeout(pendingSyncTimer);
+    pendingSyncTimer = null;
   }
-  const ok = await bleService.writeModuleConfig({
-    ...current,
-    twoStepEnabled: false,
+  let confirmed = false;
+  await enqueueConfigWrite(async () => {
+    if (!bleService.isConnected()) {
+      return;
+    }
+    const current = await bleService.readModuleConfig();
+    if (!current) {
+      return;
+    }
+    const target: ModuleConfig = { ...current, twoStepEnabled: false };
+    const ok = await bleService.writeModuleConfig(target);
+    if (!ok) {
+      return;
+    }
+    const readBack = await bleService.readModuleConfig();
+    if (readBack && !readBack.twoStepEnabled) {
+      confirmed = true;
+      mirrorModuleConfig(readBack);
+    }
   });
-  if (ok) {
-    useSettingsStore.setState(state => ({
-      settings: {
-        ...state.settings,
-        twoStep: { ...state.settings.twoStep, enabled: false },
-      },
-    }));
-  }
-  return ok;
+  return confirmed;
 }

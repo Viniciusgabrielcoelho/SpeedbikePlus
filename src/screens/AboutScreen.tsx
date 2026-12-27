@@ -13,7 +13,7 @@ import { screenStyles } from './styles';
 const CREDITS = [
   'Interface, navegação e componentes próprios do Speedbike+.',
   'Mapas, histórico e segurança com lógica implementada no app.',
-  'Comunicação BLE simulada nesta fase, pronta para o protocolo real.',
+  'Comunicação BLE real com o módulo de injeção via protocolo TF capturado.',
 ];
 
 export function AboutScreen() {
@@ -66,8 +66,8 @@ export function AboutScreen() {
       <Card title="Tecnologia">
         <Text style={screenStyles.muted}>
           React Native com TypeScript, React Navigation, Zustand e AsyncStorage.
-          A conexão com o módulo usa react-native-ble-plx, com simulador local
-          durante o desenvolvimento.
+          A conexão BLE usa react-native-ble-plx e o protocolo TF capturado do
+          módulo. Mapas e navegação usam MapLibre e OpenFreeMap.
         </Text>
       </Card>
 

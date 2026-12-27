@@ -15,6 +15,9 @@ export const colors = {
   borderStrong: '#434E5E',
   primary: '#E11D48',
   primaryDim: '#B91C3C',
+  /** Estado positivo / permissão concedida, distinto do acento vermelho. */
+  success: '#00E676',
+  successMuted: 'rgba(0, 230, 118, 0.14)',
   accent: '#FF944D',
   danger: '#FF3B30',
   warning: '#FFB020',
@@ -100,7 +103,7 @@ export const elevation = {
     shadowOffset: { width: 0, height: 8 },
     elevation: 8,
   },
-  /** Halo verde discreto para ações primárias. */
+  /** Halo discreto na cor de destaque para ações primárias. */
   glow: {
     shadowColor: colors.primary,
     shadowOpacity: 0.3,

@@ -156,7 +156,7 @@ export function MaintenanceScreen() {
     });
     Alert.alert(
       `Lembrete: ${selectedMoto.nickname}`,
-      `${lines.join('\n')}\n\nEste é um lembrete local simulado.`,
+      `${lines.join('\n')}\n\nLembrete salvo neste aparelho.`,
     );
   };
 
@@ -167,7 +167,7 @@ export function MaintenanceScreen() {
       `Lembrete: ${meta.label}`,
       `Status: ${STATUS_META[status].label}.\nPróxima em ${formatIsoDate(
         schedule.nextDate,
-      )} ou aos ${formatOdometer(schedule.nextOdometer)} km.\n\nEste é um lembrete local simulado.`,
+      )} ou aos ${formatOdometer(schedule.nextOdometer)} km.\n\nLembrete salvo neste aparelho.`,
     );
   };
 
@@ -361,7 +361,7 @@ export function MaintenanceScreen() {
             onPress={() => setFormOpen(true)}
           />
           <Button
-            label="Simular lembrete de manutenção"
+            label="Criar lembrete de manutenção"
             variant="secondary"
             onPress={remindAll}
           />

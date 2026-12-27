@@ -30,7 +30,7 @@ export function SettingSwitch({
         style={[
           styles.gauge,
           value && !disabled && styles.gaugeOn,
-          warning && styles.gaugeWarning,
+          warning && value && styles.gaugeWarning,
         ]}
       />
       <View style={styles.text}>

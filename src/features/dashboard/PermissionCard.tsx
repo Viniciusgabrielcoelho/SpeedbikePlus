@@ -48,7 +48,7 @@ export function PermissionCard({ permission }: PermissionCardProps) {
     <View
       style={[
         styles.card,
-        { borderLeftColor: granted ? colors.primary : colors.danger },
+        { borderLeftColor: granted ? colors.success : colors.danger },
       ]}>
       <View style={styles.header}>
         <View
@@ -56,14 +56,14 @@ export function PermissionCard({ permission }: PermissionCardProps) {
             styles.iconWrap,
             {
               backgroundColor: granted
-                ? colors.primaryMuted
+                ? colors.successMuted
                 : colors.dangerMuted,
             },
           ]}>
           <MaterialCommunityIcons
             name={permission.icon}
             size={20}
-            color={granted ? colors.primary : colors.danger}
+            color={granted ? colors.success : colors.danger}
           />
         </View>
         <View style={styles.titleWrap}>

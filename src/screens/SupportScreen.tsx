@@ -1,6 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
-  ActivityIndicator,
   Alert,
   Linking,
   Pressable,
@@ -10,110 +9,65 @@ import {
 } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { Card, Screen } from '../components';
-import {
-  AccountHeader,
-  SettingRow,
-  SUPPORT_EMAIL,
-  SUPPORT_HOURS,
-  SUPPORT_WHATSAPP_LABEL,
-  SUPPORT_WHATSAPP_URL,
-} from '../features/account';
+import { AccountHeader, SettingRow } from '../features/account';
 import { colors, spacing, typography } from '../theme';
 import { screenStyles } from './styles';
 
-type ContactChannel = 'whatsapp' | 'email';
+const ISSUES_URL =
+  'https://github.com/Viniciusgabrielcoelho/SpeedbikePlus/issues';
 
 const FAQ = [
   {
     question: 'Não consigo conectar ao módulo. O que fazer?',
     answer:
-      'Confirme que o Bluetooth está ligado, que o módulo está energizado e que o celular está perto da moto. Verifique a permissão de Bluetooth nos ajustes do aparelho e tente reconectar pela aba de dispositivos.',
+      'Ligue o Bluetooth, energize o módulo e mantenha o celular perto da moto. Confira a permissão de Bluetooth nos ajustes do aparelho e tente reconectar na aba Painel.',
   },
   {
-    question: 'Esqueci o PIN do módulo. Perdi o acesso?',
+    question: 'Esqueci o PIN do app. Perdi meus dados?',
     answer:
-      'O PIN é uma proteção local do app. Em Ajustes → Dados do app você pode remover o PIN atual e definir um novo. Enquanto não configurar outro, o módulo fica sem essa proteção.',
+      'O PIN fica salvo neste aparelho. Limpar os dados do app remove o PIN, mas também apaga mapas, histórico e preferências.',
   },
   {
     question: 'Como atualizo o app?',
     answer:
-      'As atualizações são distribuídas pela loja oficial do seu sistema. O firmware do módulo não é atualizado automaticamente pelo app nesta versão.',
+      'Instale o APK mais recente. Este app não atualiza o firmware do módulo.',
   },
   {
     question: 'Meus dados vão para a nuvem?',
     answer:
-      'Não. Conta, mapas, histórico e preferências ficam no seu aparelho. Se você desinstalar o app ou limpar os dados, essas informações são apagadas.',
+      'Não. Conta, mapas, histórico e preferências ficam no seu aparelho. Desinstalar o app ou limpar os dados apaga essas informações.',
   },
 ];
 
 export function SupportScreen() {
-  const [contacting, setContacting] = useState<ContactChannel | null>(null);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
 
-  useEffect(() => {
-    if (!contacting) {
-      return;
+  const openIssues = async () => {
+    try {
+      await Linking.openURL(ISSUES_URL);
+    } catch {
+      Alert.alert(
+        'Não foi possível abrir',
+        `Abra ${ISSUES_URL} no navegador do celular.`,
+      );
     }
-    const url =
-      contacting === 'whatsapp'
-        ? SUPPORT_WHATSAPP_URL
-        : `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(
-            'Suporte Speedbike+',
-          )}`;
-    const timer = setTimeout(() => {
-      setContacting(null);
-      Linking.canOpenURL(url)
-        .then(supported => {
-          if (!supported) {
-            Alert.alert(
-              'Canal indisponível',
-              'Não foi possível abrir o aplicativo de contato neste aparelho.',
-            );
-            return;
-          }
-          return Linking.openURL(url);
-        })
-        .catch(() => {
-          Alert.alert(
-            'Não foi possível abrir',
-            'Tente novamente ou use o outro canal de contato.',
-          );
-        });
-    }, 700);
-    return () => clearTimeout(timer);
-  }, [contacting]);
+  };
 
   return (
     <Screen scroll>
-      <AccountHeader title="Suporte" subtitle="Como podemos ajudar?" />
+      <AccountHeader title="Suporte" subtitle="Ajuda e código aberto" />
 
       <Card
-        title="Fale com a equipe"
-        subtitle="Canais fictícios nesta fase de demonstração.">
+        title="Relatar um problema"
+        subtitle="Projeto público no GitHub.">
         <SettingRow
-          icon="whatsapp"
-          title="WhatsApp"
-          description={SUPPORT_WHATSAPP_LABEL}
-          onPress={() => setContacting('whatsapp')}
-        />
-        <SettingRow
-          icon="email-outline"
-          title="E-mail"
-          description={SUPPORT_EMAIL}
-          onPress={() => setContacting('email')}
+          icon="github"
+          title="Abrir chamado"
+          description="github.com/Viniciusgabrielcoelho/SpeedbikePlus/issues"
+          onPress={() => void openIssues()}
           last
         />
-        <Text style={screenStyles.note}>{SUPPORT_HOURS}</Text>
       </Card>
-
-      {contacting ? (
-        <View style={styles.preparing}>
-          <ActivityIndicator size="small" color={colors.primary} />
-          <Text style={styles.preparingText}>
-            Preparando contato com suporte...
-          </Text>
-        </View>
-      ) : null}
 
       <Card title="Perguntas frequentes">
         {FAQ.map((item, index) => {
@@ -154,28 +108,13 @@ export function SupportScreen() {
           3. Nunca altere mapas com a moto em movimento.
         </Text>
       </Card>
-
-      <Text style={screenStyles.note}>
-        Canais de atendimento fictícios nesta versão de demonstração.
-      </Text>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  preparing: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.sm,
-  },
-  preparingText: {
-    ...typography.caption,
-    color: colors.primary,
-  },
   faqItem: {
     paddingVertical: spacing.sm,
-    gap: spacing.xs,
   },
   faqDivider: {
     borderBottomWidth: 1,
@@ -184,11 +123,13 @@ const styles = StyleSheet.create({
   faqHeader: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: spacing.sm,
   },
   faqQuestion: {
     ...typography.body,
-    fontWeight: '600',
     flex: 1,
+    fontSize: 14,
+    fontWeight: '700',
   },
 });

@@ -1,5 +1,6 @@
 import {
   buildConfigPayload,
+  buildMapPayload,
   buildMessage,
   buildPasswordAuthPayload,
   FrameCommands,
@@ -119,5 +120,19 @@ describe('protocolo Speedbike - parsers', () => {
   it('deriva a senha a partir do número de série', () => {
     // 2901 + 45 = 2946 -> "2946" invertido = "6492"
     expect(derivePassword('TS012901230045')).toBe('6492');
+  });
+
+  it('rejeita senha fora do formato de 4 a 6 dígitos', () => {
+    expect(() => buildPasswordAuthPayload('')).toThrow();
+    expect(() => buildPasswordAuthPayload('12a456')).toThrow();
+  });
+
+  it('rejeita payload de frame acima do limite', () => {
+    expect(() => buildMessage(new Array(250).fill(0), Operations.post, 0x4d)).toThrow();
+  });
+
+  it('rejeita célula de mapa fora da faixa 0..155', () => {
+    expect(() => buildMapPayload({ kind: 'injection', map: [0, 156] })).toThrow();
+    expect(buildMapPayload({ kind: 'injection', map: [0, 155] })).toEqual([0, 0, 100, 255]);
   });
 });

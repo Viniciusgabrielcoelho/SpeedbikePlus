@@ -24,7 +24,7 @@ export function Input({
   const [focused, setFocused] = useState(false);
 
   return (
-    <View style={styles.wrapper}>
+    <View style={[styles.wrapper, style]}>
       {label ? <Text style={styles.label}>{label}</Text> : null}
       <TextInput
         placeholderTextColor={colors.muted}
@@ -33,7 +33,6 @@ export function Input({
           styles.input,
           focused && styles.inputFocused,
           error ? styles.inputError : null,
-          style,
         ]}
         onFocus={event => {
           setFocused(true);

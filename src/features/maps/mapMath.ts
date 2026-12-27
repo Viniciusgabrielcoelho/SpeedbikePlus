@@ -116,22 +116,22 @@ export function mixHex(from: string, to: string, t: number): string {
 
 /**
  * Gradiente frio → quente usado na grade (valores maiores mais quentes).
- * Rampa em quatro estágios: fundo escuro → verde → âmbar → vermelho.
+ * Rampa monotônica frio → quente: grafite → carmesim → vermelho → âmbar.
  */
 export function heatColor(value: number, min: number, max: number): string {
   const t = max === min ? 0.5 : clamp((value - min) / (max - min), 0, 1);
   const cold = mixHex(colors.surfaceAlt, colors.surfaceRaised, 0.55);
   const low = mixHex(colors.surfaceAlt, colors.primary, 0.38);
-  if (t < 0.32) {
-    return mixHex(cold, low, t / 0.32);
+  if (t < 0.3) {
+    return mixHex(cold, low, t / 0.3);
   }
-  if (t < 0.64) {
-    return mixHex(low, colors.primary, (t - 0.32) / 0.32);
+  if (t < 0.65) {
+    return mixHex(low, colors.primary, (t - 0.3) / 0.35);
   }
-  if (t < 0.86) {
-    return mixHex(colors.primary, colors.warning, (t - 0.64) / 0.22);
+  if (t < 0.88) {
+    return mixHex(colors.primary, colors.danger, (t - 0.65) / 0.23);
   }
-  return mixHex(colors.warning, colors.danger, (t - 0.86) / 0.14);
+  return mixHex(colors.danger, colors.warning, (t - 0.88) / 0.12);
 }
 
 export function heatLegend(min: number, max: number, steps = 5): string[] {
@@ -145,5 +145,5 @@ export function heatLegend(min: number, max: number, steps = 5): string[] {
 export function readableTextColor(background: string): string {
   const [r, g, b] = parseHex(background);
   const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-  return luminance > 0.55 ? colors.onPrimary : colors.text;
+  return luminance > 0.55 ? '#101216' : colors.text;
 }

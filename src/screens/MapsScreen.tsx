@@ -64,6 +64,7 @@ export function MapsScreen() {
 
   const settings = useSettingsStore(state => state.settings);
   const device = useDeviceStore(state => state.device);
+  const telemetry = useDeviceStore(state => state.telemetry);
   const addEntry = useHistoryStore(state => state.addEntry);
 
   const maps = useMemo(
@@ -310,11 +311,13 @@ export function MapsScreen() {
       return;
     }
 
-    // Células do app em ordem RPM x carga, arredondadas: o módulo usa bytes
-    // inteiros com viés de +100.
     const flat = map.values.flat().map(value => Math.round(value));
+    const baseline = originalMap
+      ? originalMap.values.flat().map(value => Math.round(value))
+      : flat;
 
-    // Lê o mapa atual do módulo, segmento por segmento, até juntar o total.
+    // Lê segmentos de 30 células e corta no total da grade do app: o último
+    // segmento pode trazer células extras de outro bloco do módulo.
     const readAllSegments = async (): Promise<number[]> => {
       const cells: number[] = [];
       for (let segment = 1; segment <= 8 && cells.length < flat.length; segment += 1) {
@@ -324,7 +327,7 @@ export function MapsScreen() {
         }
         cells.push(...read.dataRpm);
       }
-      return cells;
+      return cells.slice(0, flat.length);
     };
 
     try {
@@ -334,21 +337,24 @@ export function MapsScreen() {
         message: 'Lendo mapa atual do módulo...',
       });
       const current = await readAllSegments();
-      if (!current.length) {
-        throw new Error('O módulo não respondeu à leitura do mapa.');
-      }
       if (current.length !== flat.length) {
         throw new Error(
           `Tamanho incompatível: app ${flat.length} células, módulo ${current.length}. Nada foi gravado.`,
         );
       }
 
+      // O app edita percentuais sobre o mapa Original; o módulo guarda bytes
+      // brutos. Aplica só o delta sobre o que já está gravado no módulo.
+      const target = current.map((value, index) =>
+        Math.max(0, Math.min(155, value + (flat[index] - baseline[index]))),
+      );
+
       setSendState({
         status: 'sending',
         progress: 0.55,
         message: 'Gravando acerto no módulo...',
       });
-      const ok = await bleService.writeMap('injection', moduleIndex, flat);
+      const ok = await bleService.writeMap('injection', moduleIndex, target);
       if (!ok) {
         throw new Error('O módulo recusou a gravação do mapa.');
       }
@@ -359,15 +365,19 @@ export function MapsScreen() {
         message: 'Relendo para conferir...',
       });
       const verify = await readAllSegments();
+      const targetActive = telemetry.mapIndex === moduleIndex;
       const matches =
-        verify.length === flat.length &&
-        verify.every((value, index) => value === flat[index]);
+        targetActive &&
+        verify.length === target.length &&
+        verify.every((value, index) => value === target[index]);
       setSendState({
         status: 'success',
         progress: 1,
         message: matches
           ? 'Acerto gravado e confirmado no módulo.'
-          : 'Acerto gravado, mas a releitura não confere célula a célula.',
+          : targetActive
+            ? 'Acerto gravado, mas a releitura não confere célula a célula.'
+            : 'Acerto gravado. Ative este mapa no módulo para confirmar a releitura.',
       });
       addEntry({
         type: 'map',
@@ -401,7 +411,7 @@ export function MapsScreen() {
     }
     const map = selectedMap;
     Alert.alert(
-      'Enviar acerto ao módulo',
+      'Gravar no módulo',
       'As alterações serão gravadas no módulo somente após a sua confirmação.',
       [
         { text: 'Cancelar', style: 'cancel' },
@@ -747,7 +757,7 @@ export function MapsScreen() {
           </View>
 
           <Button
-            label="Enviar acerto ao módulo"
+            label="Gravar no módulo"
             loading={sendState.status === 'sending'}
             onPress={confirmSend}
           />

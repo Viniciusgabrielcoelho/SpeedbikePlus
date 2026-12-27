@@ -26,7 +26,7 @@ function polar(angleDeg: number, distance: number): { x: number; y: number } {
   return { x: Math.cos(rad) * distance, y: Math.sin(rad) * distance };
 }
 
-/** Cor da zona do arco: verde, amarelo (perto da troca) e vermelho (limite). */
+/** Cor da zona do arco: acento, amarelo (perto da troca) e vermelho (limite). */
 function zoneColor(index: number, shiftIndex: number, redIndex: number): string {
   if (index >= redIndex) {
     return colors.danger;

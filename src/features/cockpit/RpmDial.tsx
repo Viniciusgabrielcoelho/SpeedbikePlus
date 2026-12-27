@@ -195,7 +195,7 @@ export function RpmDial({
                 <View style={styles.dataDivider} />
                 <View style={styles.dataCell}>
                   <Text style={styles.dataLabel}>λ</Text>
-                  <Text style={styles.dataValue}>{lambdaValue.toFixed(2)}</Text>
+                  <Text style={styles.dataValue}>~{lambdaValue.toFixed(2)}</Text>
                 </View>
               </>
             ) : null}
@@ -213,7 +213,7 @@ export function RpmDial({
 
       {!connected ? (
         <Text style={styles.connectHint}>
-          Conecte o módulo para exibir telemetria
+          Sem módulo. Conecte na aba Painel.
         </Text>
       ) : null}
 

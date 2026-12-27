@@ -56,8 +56,8 @@ export function VehicleLockCard() {
           <View style={styles.textCol}>
             <Text style={styles.label}>Bloqueio do veículo</Text>
             <Text style={styles.caption}>
-              Ative essa função para impedir o funcionamento da sua moto: o
-              módulo corta a ignição até o desbloqueio com a senha.
+              Protege o app e exige o PIN para desbloquear. Não altera a
+              ignição nem o módulo da moto.
             </Text>
           </View>
           <Switch

@@ -17,7 +17,7 @@ interface CardProps {
 
 /**
  * Superfície elevada do app: borda sutil, cantos arredondados e um filete
- * verde no topo quando tem título (marca visual do design system).
+ * de destaque no topo quando tem título (marca visual do design system).
  */
 export function Card({ children, title, subtitle, style }: CardProps) {
   return (

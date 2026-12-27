@@ -1,21 +1,30 @@
 # Speedbike+
 
-App React Native (TypeScript) para controle do módulo de injeção eletrônica de
-motos: telemetria, mapas de injeção/ignição, garagem, configurações e histórico.
+App React Native (TypeScript) para controlar o módulo de injeção eletrônica
+Speedbike por BLE: telemetria ao vivo, Two Step, mapas, cockpit com mapa real e
+configurações salvas no aparelho.
 
-Nesta versão o app já tem as telas implementadas e funcionando com dados
-locais: navegação, design system, stores (zustand + AsyncStorage) e camada BLE
-com simulador. A comunicação real com o módulo ainda depende da captura do
-protocolo (veja [Limitações conhecidas](#limitações-conhecidas)).
+O protocolo `TF` foi capturado do módulo real e está documentado em
+[`docs/PROTOCOL.md`](docs/PROTOCOL.md). `USE_MOCK_BLE = false`: a conexão usa o
+transporte BLE real.
 
 ## Requisitos
 
-- Node.js >= 22.11 (o ambiente tem Node 24)
+- Node.js >= 22.11
 - npm
-- Para build Android: **Android Studio + Android SDK**, JDK 17+ e um
-  emulador/dispositivo. Neste ambiente o Android SDK e o JDK 21 estão
-  instalados e o APK release já foi compilado e instalado no aparelho
-  (`android/app/build/outputs/apk/release/app-release.apk`).
+- Android: Android SDK, JDK 17+ e dispositivo/emulador. O caminho do SDK fica em
+  `android/local.properties` (`sdk.dir`).
+
+Build release Android (arm64-v8a + armeabi-v7a):
+
+```powershell
+cd android
+$env:Path = "C:\Program Files\nodejs;" + $env:Path
+.\gradlew.bat assembleRelease --no-daemon "-PreactNativeArchitectures=arm64-v8a,armeabi-v7a"
+```
+
+O APK sai em `android/app/build/outputs/apk/release/app-release.apk` e é
+assinado com `debug.keystore` (distribuição manual, não Play Store).
 
 ## Como rodar
 
@@ -36,7 +45,7 @@ npm run ios
 ### Testes, lint e tipos
 
 ```bash
-npm test             # jest (usa o transporte BLE simulado)
+npm test             # jest (protocolo, sync e recuperação Two Step)
 npx eslint src App.tsx
 npx tsc --noEmit
 ```
@@ -52,8 +61,8 @@ src/
 ├── services/ble/ # contrato, transporte BLE real, simulador e fábrica
 ├── navigation/   # RootNavigator + tipos das rotas
 ├── components/   # Button, Card, Input, Badge, Screen, ModalSheet, ...
-├── features/     # blocos por área: account, config, dashboard, garage,
-│                 # history, maintenance, maps, security
+├── features/     # blocos por área: account, cockpit, config, dashboard,
+│                 # garage, history, maintenance, maps, security
 ├── screens/      # 17 telas/modais
 └── utils/
 ```
@@ -142,16 +151,19 @@ danificar o motor; valide sempre em ambiente controlado.
 
 ## Limitações conhecidas
 
-- **Escritas no módulo real não validadas**: o protocolo de leitura está
-  documentado e o de escrita foi reconstruído do app oficial
-  (`docs/PROTOCOL.md`), mas gravar mapa/configuração em hardware real exige
-  validação em ambiente controlado.
-- **Permissões mockadas**: a lista de permissões no Painel é estática
-  (`MOCK_PERMISSIONS`) e Ajustes apenas abre os ajustes do sistema; não há
-  pedido real de permissão Android/iOS no fluxo.
-- **Velocidade não vem do módulo**: o `TFAD` não traz velocidade; o gauge usa 0
-  até existir uma fonte (GPS ou razão de marcha).
-- **Atualização de firmware simulada**: o canal OTA (`0x2b12`) foi identificado,
-  mas o fluxo de gravação de firmware não foi implementado.
-- **Autenticação, PIN e dados locais**: sem backend; o PIN usa hash local
-  simples (FNV-1a), não substitui armazenamento seguro do sistema.
+- **Sensores do módulo**: `TFAD` traz RPM, TPS, tensão do TPS, sonda lambda,
+  temperatura do motor, tensão, injeção, correção de injeção, shiftlight e mapa
+  ativo. Não traz velocidade, marcha, ODO, MAP, IAT, combustível nem autonomia;
+  esses campos aparecem como `--` no app. O plano para lê-los direto do chicote
+  está em [`docs/PIGGYBACK_FACTOR150.md`](docs/PIGGYBACK_FACTOR150.md).
+- **Mapas**: a grade do app usa valores percentuais sintéticos enquanto não há
+  importação do mapa real do módulo. O envio grava só o delta sobre o mapa lido
+  do módulo e confere a releitura quando o mapa de destino está ativo.
+- **Atualização de firmware e manutenção do módulo**: os fluxos de OTA, reset e
+  apagar dados ainda são demonstrações locais, sem gravação no módulo.
+- **BLE em segundo plano**: sem serviço foreground; a telemetria exige o app em
+  primeiro plano.
+- **Segurança local**: sem backend. A senha do módulo fica no AsyncStorage e o
+  PIN usa hash local simples (FNV-1a); não substitui armazenamento seguro.
+- **Mapas e atribuição**: o Cockpit usa MapLibre + OpenFreeMap
+  (`© OpenStreetMap · OpenFreeMap`) e rotas pelo OSRM público, sem chave de API.

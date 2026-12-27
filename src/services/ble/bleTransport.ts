@@ -102,6 +102,9 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
   private pending: PendingRequest[] = [];
   private info: ModuleInformation | null = null;
   private lastDashboardAt = 0;
+  private negotiatedMtu = 23;
+  private requestChain: Promise<void> = Promise.resolve();
+  private connectionChain: Promise<void> = Promise.resolve();
   private readonly telemetryListeners = new Set<TelemetryListener>();
   private readonly connectionListeners = new Set<ConnectionListener>();
 
@@ -172,7 +175,26 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
     return Array.from(found.values());
   }
 
-  async connect(deviceId: string): Promise<DeviceInfo> {
+  connect(deviceId: string): Promise<DeviceInfo> {
+    const result = this.connectionChain
+      .catch(() => undefined)
+      .then(() => this.connectInternal(deviceId));
+    this.connectionChain = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
+
+  disconnect(): Promise<void> {
+    const result = this.connectionChain
+      .catch(() => undefined)
+      .then(() => this.disconnectInternal());
+    this.connectionChain = result;
+    return result;
+  }
+
+  private async connectInternal(deviceId: string): Promise<DeviceInfo> {
     await ensureBlePermissions();
     await this.ensurePoweredOn();
     if (this.device) {
@@ -185,8 +207,10 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
 
     try {
       await this.device.requestMTU(REQUESTED_MTU);
+      this.negotiatedMtu = REQUESTED_MTU;
     } catch {
-      // MTU é otimização; segue com o valor padrão do sistema.
+      // MTU é otimização; segue com o valor padrão do sistema (23).
+      this.negotiatedMtu = 23;
     }
 
     this.streamBuffer = [];
@@ -196,6 +220,7 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
       this.config.notifyCharacteristicUUID,
       (error, characteristic) => {
         if (error || !characteristic?.value) {
+          this.handleDisconnect();
           return;
         }
         this.handleNotification(base64ToBytes(characteristic.value));
@@ -220,7 +245,7 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
         Operations.post,
         FrameCommands.password,
         [...PASSWORD_CHECK_PAYLOAD],
-        [Operations.ack, Operations.nack, Operations.get],
+        [Operations.ack],
       );
     } catch {
       // Sem resposta à verificação de senha: segue.
@@ -257,18 +282,21 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
     return info;
   }
 
-  async disconnect(): Promise<void> {
+  private async disconnectInternal(): Promise<void> {
     this.notification?.remove();
     this.notification = null;
     this.disconnectSubscription?.remove();
     this.disconnectSubscription = null;
     this.rejectAllPending(new Error('Módulo desconectado.'));
-    if (this.device) {
-      const device = this.device;
-      this.device = null;
-      await this.manager.cancelDeviceConnection(device.id);
+    try {
+      if (this.device) {
+        const device = this.device;
+        this.device = null;
+        await this.manager.cancelDeviceConnection(device.id);
+      }
+    } finally {
+      this.emitConnection(false, null);
     }
-    this.emitConnection(false, null);
   }
 
   async sendCommand(command: SpeedbikeCommand): Promise<SpeedbikeResponse> {
@@ -367,7 +395,7 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
       FrameCommands.generalSettings,
       buildConfigPayload(config),
     );
-    return frame.operation !== Operations.nack;
+    return frame.operation === Operations.ack;
   }
 
   async readMap(kind: MapKind, index: number): Promise<ModuleMapRead | null> {
@@ -386,7 +414,7 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
       FrameCommands.maps,
       buildMapPayload({ kind, currentMap, map: values }),
     );
-    return frame.operation !== Operations.nack;
+    return frame.operation === Operations.ack;
   }
 
   async authenticate(password: string): Promise<boolean> {
@@ -394,9 +422,9 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
       Operations.post,
       FrameCommands.password,
       buildPasswordAuthPayload(password),
-      [Operations.ack, Operations.nack, Operations.get],
+      [Operations.ack],
     );
-    const ok = frame.operation !== Operations.nack && frame.payload[0] === 1;
+    const ok = frame.operation === Operations.ack && frame.payload[0] === 1;
     if (ok) {
       // Após autenticar, pede a configuração do botão de novo: é a sequência
       // que faz o módulo liberar o stream de telemetria.
@@ -415,14 +443,14 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
       FrameCommands.password,
       [...PASSWORD_CHECK_PAYLOAD],
     );
-    return frame.payload[0] === 1;
+    return frame.operation === Operations.ack && frame.payload[0] === 1;
   }
 
   async switchMap(mapIndex: number): Promise<boolean> {
     const frame = await this.request(Operations.post, FrameCommands.currentMapStatus, [
       mapIndex,
     ]);
-    return frame.operation !== Operations.nack;
+    return frame.operation === Operations.ack;
   }
 
   async readButtonConfig(): Promise<ButtonConfig | null> {
@@ -432,7 +460,7 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
 
   async resetModule(): Promise<boolean> {
     const frame = await this.request(Operations.post, FrameCommands.reset, []);
-    return frame.operation !== Operations.nack;
+    return frame.operation === Operations.ack;
   }
 
   // -------------------------------------------------------------------------
@@ -453,6 +481,12 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
     if (!this.device) {
       throw new Error('Nenhum módulo conectado.');
     }
+    const maxFrame = Math.max(20, this.negotiatedMtu - 3);
+    if (bytes.length > maxFrame) {
+      throw new Error(
+        `Frame TF (${bytes.length} bytes) excede o MTU negociado (${maxFrame} bytes).`,
+      );
+    }
     await this.device.writeCharacteristicWithResponseForService(
       this.config.serviceUUID,
       this.config.writeCharacteristicUUID,
@@ -461,14 +495,47 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
   }
 
   /**
-   * Envia um frame e espera a resposta do módulo com o mesmo byte de comando.
-   * A fila é FIFO por comando para casar requisição e resposta em ordem.
+   * Envia um frame e espera a resposta do módulo. Uma única requisição fica
+   * em voo por vez, em ordem FIFO, para que respostas tardias não casem com
+   * comando diferente.
    */
   private request(
     operation: number,
     command: number,
     payload: number[],
-    expectedOperations: number[] = [Operations.ack, Operations.nack],
+    expectedOperations: number[] = [Operations.ack],
+  ): Promise<SpeedbikeFrame> {
+    let resolveDeferred!: (frame: SpeedbikeFrame) => void;
+    let rejectDeferred!: (error: Error) => void;
+    const response = new Promise<SpeedbikeFrame>((resolve, reject) => {
+      resolveDeferred = resolve;
+      rejectDeferred = reject;
+    });
+    this.requestChain = this.requestChain
+      .catch(() => undefined)
+      .then(async () => {
+        try {
+          const frame = await this.performRequest(
+            operation,
+            command,
+            payload,
+            expectedOperations,
+          );
+          resolveDeferred(frame);
+        } catch (error) {
+          rejectDeferred(
+            error instanceof Error ? error : new Error(String(error)),
+          );
+        }
+      });
+    return response;
+  }
+
+  private performRequest(
+    operation: number,
+    command: number,
+    payload: number[],
+    expectedOperations: number[],
   ): Promise<SpeedbikeFrame> {
     if (!this.device) {
       return Promise.reject(new Error('Nenhum módulo conectado.'));
@@ -512,6 +579,9 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
   }
 
   private handleNotification(bytes: number[]): void {
+    if (this.streamBuffer.length > 2048) {
+      this.streamBuffer = [];
+    }
     this.streamBuffer = [...this.streamBuffer, ...bytes];
     const { frames, rest } = extractFrames(this.streamBuffer);
     this.streamBuffer = rest;
@@ -550,15 +620,25 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
     }
 
     const index = this.pending.findIndex(
-      item =>
-        item.command === frame.command &&
-        item.operations.includes(frame.operation),
+      item => item.command === frame.command,
     );
-    if (index >= 0) {
-      const [pending] = this.pending.splice(index, 1);
-      clearTimeout(pending.timer);
-      pending.resolve(frame);
+    if (index < 0) {
+      return;
     }
+    const [pending] = this.pending.splice(index, 1);
+    clearTimeout(pending.timer);
+    if (frame.operation === Operations.nack) {
+      pending.reject(new Error('Módulo recusou o comando (NACK).'));
+      return;
+    }
+    if (
+      frame.operation !== Operations.ack ||
+      !pending.operations.includes(frame.operation)
+    ) {
+      pending.reject(new Error('Resposta inesperada do módulo.'));
+      return;
+    }
+    pending.resolve(frame);
   }
 
   private handleDisconnect(): void {

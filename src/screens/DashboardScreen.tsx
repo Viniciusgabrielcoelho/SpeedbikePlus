@@ -207,14 +207,16 @@ export function DashboardScreen() {
         <View style={styles.tileGrid}>
           <StatTile
             label="Velocidade"
-            value={Math.round(telemetry.speed)}
+            value={connected ? Math.round(telemetry.speed) : '--'}
             unit="km/h"
+            hint={connected ? undefined : 'sem sensor'}
           />
           <StatTile
             label="Temperatura"
-            value={Math.round(telemetry.temperature)}
+            value={connected && telemetry.temperature > 0 ? Math.round(telemetry.temperature) : '--'}
             unit="°C"
-            tone={temperatureTone}
+            hint={connected && telemetry.temperature > 0 ? 'motor' : 'sem leitura'}
+            tone={connected && telemetry.temperature > 0 ? temperatureTone : 'default'}
           />
           <StatTile
             label="Bateria da moto"
@@ -230,6 +232,26 @@ export function DashboardScreen() {
             label="Bateria do módulo"
             value={hasBatteryReading ? `${moduleBattery}%` : '--'}
             hint="alimentado pela moto"
+          />
+          <StatTile
+            label="Correção de injeção"
+            value={
+              connected && telemetry.injectionCorrection !== undefined
+                ? telemetry.injectionCorrection.toFixed(2)
+                : '--'
+            }
+            unit="ms"
+            hint="ajuste do módulo"
+          />
+          <StatTile
+            label="TPS bruto"
+            value={
+              connected && telemetry.rawTps !== undefined
+                ? telemetry.rawTps.toFixed(2)
+                : '--'
+            }
+            unit="V"
+            hint="tensão do sensor"
           />
         </View>
       </Card>
