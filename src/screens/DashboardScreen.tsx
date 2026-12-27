@@ -207,9 +207,9 @@ export function DashboardScreen() {
         <View style={styles.tileGrid}>
           <StatTile
             label="Velocidade"
-            value={connected ? Math.round(telemetry.speed) : '--'}
+            value="--"
             unit="km/h"
-            hint={connected ? undefined : 'sem sensor'}
+            hint="sem sensor"
           />
           <StatTile
             label="Temperatura"

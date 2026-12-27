@@ -35,7 +35,7 @@ const FAQ = [
   {
     question: 'Meus dados vão para a nuvem?',
     answer:
-      'Não. Conta, mapas, histórico e preferências ficam no seu aparelho. Desinstalar o app ou limpar os dados apaga essas informações.',
+      'Conta, mapas, histórico e preferências ficam no seu aparelho. Ao traçar uma rota, o destino e sua posição são enviados aos serviços públicos Nominatim e OSRM para calcular o caminho.',
   },
 ];
 

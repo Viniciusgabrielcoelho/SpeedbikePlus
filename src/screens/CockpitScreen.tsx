@@ -210,7 +210,7 @@ export function CockpitScreen() {
           <CockpitBottomBar {...mediaProps} stacked />
           <Pressable
             accessibilityRole="button"
-            disabled={!connected}
+            disabled={!recorder.recording && !connected}
             onPress={
               recorder.recording
                 ? () => void recorder.stopAndShare()
@@ -219,8 +219,8 @@ export function CockpitScreen() {
             style={({ pressed }) => [
               styles.recordButton,
               recorder.recording && styles.recordButtonActive,
-              !connected && styles.recordButtonDisabled,
-              pressed && connected && styles.recordButtonPressed,
+              !recorder.recording && !connected && styles.recordButtonDisabled,
+              pressed && styles.recordButtonPressed,
             ]}>
             <Ionicons
               name={recorder.recording ? 'stop-circle' : 'recording-outline'}

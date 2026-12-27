@@ -129,7 +129,7 @@ No app: estender `Telemetry` e exibir `km/h`, `ECT`, `IAT`, `MAP` no Cockpit **s
 
 1. Bancada de caracterização da ECU original (todas as formas de onda e tensões acima).
 2. Pass-through passivo 33 vias → testar na moto sem alteração de comportamento.
-3. Fase 1: placa de leitura + BLE → frame `TFAE`/`TFAE`-substituído → app mostra km/h, ECT, IAT e MAP reais.
+3. Fase 1: placa de leitura + BLE → frame `TFAV` (definido acima) → app mostra km/h, ECT, IAT e MAP reais.
 4. Fase 2: chaves fail-safe em 12/23/25, Two Step com supervisor de CKP, somente após validação de fail-safe em bancada e pista fechada.
 5. Somente se necessário: projeto standalone completo (substituição da ECU), com drivers de potência, strategy de partida/aquecimento e calibração em dinâmometro.
 
