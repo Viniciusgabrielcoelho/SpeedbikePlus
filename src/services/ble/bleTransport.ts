@@ -51,6 +51,49 @@ export const SPEEDBIKE_UUIDS = {
 
 /** MTU solicitado pelo app oficial. */
 const REQUESTED_MTU = 203;
+/** MTU padrão BLE (23 bytes => 20 bytes úteis por escrita). */
+const DEFAULT_MTU = 23;
+/** Sobrecarga ATT de 3 bytes (opcode + handle) por escrita. */
+const ATT_OVERHEAD = 3;
+
+export type BleProtocolErrorCode =
+  | 'NACK'
+  | 'UNEXPECTED_OP'
+  | 'TIMEOUT'
+  | 'DISCONNECTED'
+  | 'MTU'
+  | 'STALE_SESSION';
+
+/** Exceção única do transporte BLE, com código estável para chamadores. */
+export class BleProtocolError extends Error {
+  readonly code: BleProtocolErrorCode;
+
+  constructor(code: BleProtocolErrorCode, message: string) {
+    super(message);
+    this.name = 'BleProtocolError';
+    this.code = code;
+    Object.setPrototypeOf(this, BleProtocolError.prototype);
+  }
+}
+
+function toBleError(error: unknown): BleProtocolError {
+  if (error instanceof BleProtocolError) {
+    return error;
+  }
+  return new BleProtocolError(
+    'DISCONNECTED',
+    error instanceof Error ? error.message : String(error),
+  );
+}
+
+function staleSessionError(): BleProtocolError {
+  return new BleProtocolError('STALE_SESSION', 'Sessão BLE encerrada.');
+}
+
+interface SessionSnapshot {
+  generation: number;
+  deviceId: string | null;
+}
 
 /**
  * Pede as permissões de BLE em tempo de execução (Android 12+).
@@ -78,6 +121,10 @@ interface PendingRequest {
   command: number;
   /** Operações de resposta aceitas para casar com esta requisição. */
   operations: number[];
+  /** Geração da sessão que criou a requisição. */
+  generation: number;
+  /** Impede que uma resposta tardia após timeout resolva o pedido. */
+  settled: boolean;
   resolve: (frame: SpeedbikeFrame) => void;
   reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -102,7 +149,12 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
   private pending: PendingRequest[] = [];
   private info: ModuleInformation | null = null;
   private lastDashboardAt = 0;
-  private negotiatedMtu = 23;
+  /** MTU real concedido pelo adaptador (ou 23 por padrão). */
+  private negotiatedMtu = DEFAULT_MTU;
+  /** Incrementado a cada connect/disconnect; invalida operações enfileiradas. */
+  private connectionGeneration = 0;
+  /** Dispositivo da sessão atual; null quando desconectado. */
+  private connectedDeviceId: string | null = null;
   private requestChain: Promise<void> = Promise.resolve();
   private connectionChain: Promise<void> = Promise.resolve();
   private readonly telemetryListeners = new Set<TelemetryListener>();
@@ -176,9 +228,22 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
   }
 
   connect(deviceId: string): Promise<DeviceInfo> {
+    this.connectionGeneration += 1;
+    this.connectedDeviceId = deviceId;
+    this.rejectAllPending(staleSessionError());
+    const snapshot = this.captureSession();
     const result = this.connectionChain
       .catch(() => undefined)
-      .then(() => this.connectInternal(deviceId));
+      .then(() => {
+        this.assertSameSession(snapshot);
+        return this.connectInternal(deviceId, snapshot);
+      })
+      .catch(error => {
+        if (this.connectionGeneration === snapshot.generation) {
+          this.invalidateSession();
+        }
+        throw error;
+      });
     this.connectionChain = result.then(
       () => undefined,
       () => undefined,
@@ -187,31 +252,77 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
   }
 
   disconnect(): Promise<void> {
+    this.invalidateSession();
+    const snapshot = this.captureSession();
     const result = this.connectionChain
       .catch(() => undefined)
-      .then(() => this.disconnectInternal());
+      .then(() => {
+        this.assertSameSession(snapshot);
+        return this.disconnectInternal();
+      });
     this.connectionChain = result;
     return result;
   }
 
-  private async connectInternal(deviceId: string): Promise<DeviceInfo> {
+  private captureSession(): SessionSnapshot {
+    return {
+      generation: this.connectionGeneration,
+      deviceId: this.connectedDeviceId,
+    };
+  }
+
+  private assertSameSession(snapshot: SessionSnapshot): void {
+    if (
+      snapshot.generation !== this.connectionGeneration ||
+      snapshot.deviceId !== this.connectedDeviceId
+    ) {
+      throw staleSessionError();
+    }
+  }
+
+  private invalidateSession(): void {
+    this.connectionGeneration += 1;
+    this.connectedDeviceId = null;
+    this.rejectAllPending(staleSessionError());
+  }
+
+  private removeSubscriptions(): void {
+    this.notification?.remove();
+    this.notification = null;
+    this.disconnectSubscription?.remove();
+    this.disconnectSubscription = null;
+  }
+
+  private async connectInternal(
+    deviceId: string,
+    snapshot: SessionSnapshot,
+  ): Promise<DeviceInfo> {
     await ensureBlePermissions();
     await this.ensurePoweredOn();
+    this.assertSameSession(snapshot);
     if (this.device) {
-      await this.disconnect();
+      await this.cleanupCurrentDevice();
+      this.assertSameSession(snapshot);
     }
     const connected = await this.manager.connectToDevice(deviceId, {
       timeout: 10000,
     });
+    this.assertSameSession(snapshot);
     this.device = await connected.discoverAllServicesAndCharacteristics();
+    this.assertSameSession(snapshot);
 
     try {
-      await this.device.requestMTU(REQUESTED_MTU);
-      this.negotiatedMtu = REQUESTED_MTU;
+      const withMtu = await this.device.requestMTU(REQUESTED_MTU);
+      const granted = withMtu?.mtu ?? this.device.mtu;
+      this.negotiatedMtu =
+        typeof granted === 'number' && Number.isInteger(granted) && granted >= DEFAULT_MTU
+          ? granted
+          : DEFAULT_MTU;
     } catch {
       // MTU é otimização; segue com o valor padrão do sistema (23).
-      this.negotiatedMtu = 23;
+      this.negotiatedMtu = DEFAULT_MTU;
     }
+    this.assertSameSession(snapshot);
 
     this.streamBuffer = [];
     this.lastDashboardAt = 0;
@@ -219,17 +330,20 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
       this.config.serviceUUID,
       this.config.notifyCharacteristicUUID,
       (error, characteristic) => {
-        if (error || !characteristic?.value) {
-          this.handleDisconnect();
+        if (snapshot.generation !== this.connectionGeneration) {
           return;
         }
-        this.handleNotification(base64ToBytes(characteristic.value));
+        if (error || !characteristic?.value) {
+          this.handleDisconnect(snapshot.generation);
+          return;
+        }
+        this.handleNotification(base64ToBytes(characteristic.value), snapshot.generation);
       },
     );
 
     this.disconnectSubscription = this.manager.onDeviceDisconnected(
       deviceId,
-      () => this.handleDisconnect(),
+      () => this.handleDisconnect(snapshot.generation),
     );
 
     // Handshake equivalente ao do app oficial ao abrir o painel:
@@ -265,10 +379,14 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
     } catch {
       // Sem TFRK o app continua funcionando, apenas sem telemetria contínua.
     }
+    this.assertSameSession(snapshot);
 
     const device = this.device;
     if (!device) {
-      throw new Error('Conexão encerrada durante a inicialização.');
+      throw new BleProtocolError(
+        'DISCONNECTED',
+        'Conexão encerrada durante a inicialização.',
+      );
     }
     const info: DeviceInfo = {
       id: device.id,
@@ -283,15 +401,19 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
   }
 
   private async disconnectInternal(): Promise<void> {
-    this.notification?.remove();
-    this.notification = null;
-    this.disconnectSubscription?.remove();
-    this.disconnectSubscription = null;
-    this.rejectAllPending(new Error('Módulo desconectado.'));
+    await this.cleanupCurrentDevice();
+  }
+
+  private async cleanupCurrentDevice(): Promise<void> {
+    this.removeSubscriptions();
+    this.rejectAllPending(staleSessionError());
+    const device = this.device;
+    this.device = null;
+    this.streamBuffer = [];
+    this.lastDashboardAt = 0;
+    this.negotiatedMtu = DEFAULT_MTU;
     try {
-      if (this.device) {
-        const device = this.device;
-        this.device = null;
+      if (device) {
         await this.manager.cancelDeviceConnection(device.id);
       }
     } finally {
@@ -301,7 +423,7 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
 
   async sendCommand(command: SpeedbikeCommand): Promise<SpeedbikeResponse> {
     if (!this.device) {
-      throw new Error('Nenhum módulo conectado.');
+      throw new BleProtocolError('DISCONNECTED', 'Nenhum módulo conectado.');
     }
 
     switch (command.type) {
@@ -479,12 +601,13 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
 
   private async writeBytes(bytes: number[]): Promise<void> {
     if (!this.device) {
-      throw new Error('Nenhum módulo conectado.');
+      throw new BleProtocolError('DISCONNECTED', 'Nenhum módulo conectado.');
     }
-    const maxFrame = Math.max(20, this.negotiatedMtu - 3);
+    const maxFrame = this.negotiatedMtu - ATT_OVERHEAD;
     if (bytes.length > maxFrame) {
-      throw new Error(
-        `Frame TF (${bytes.length} bytes) excede o MTU negociado (${maxFrame} bytes).`,
+      throw new BleProtocolError(
+        'MTU',
+        `Frame TF (${bytes.length} bytes) excede o MTU real (${this.negotiatedMtu} bytes; máximo ${maxFrame} bytes).`,
       );
     }
     await this.device.writeCharacteristicWithResponseForService(
@@ -497,7 +620,7 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
   /**
    * Envia um frame e espera a resposta do módulo. Uma única requisição fica
    * em voo por vez, em ordem FIFO, para que respostas tardias não casem com
-   * comando diferente.
+   * comando diferente. Operações enfileiradas antes de troca de sessão aborram.
    */
   private request(
     operation: number,
@@ -505,6 +628,7 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
     payload: number[],
     expectedOperations: number[] = [Operations.ack],
   ): Promise<SpeedbikeFrame> {
+    const snapshot = this.captureSession();
     let resolveDeferred!: (frame: SpeedbikeFrame) => void;
     let rejectDeferred!: (error: Error) => void;
     const response = new Promise<SpeedbikeFrame>((resolve, reject) => {
@@ -515,17 +639,18 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
       .catch(() => undefined)
       .then(async () => {
         try {
+          this.assertSameSession(snapshot);
           const frame = await this.performRequest(
             operation,
             command,
             payload,
             expectedOperations,
+            snapshot,
           );
+          this.assertSameSession(snapshot);
           resolveDeferred(frame);
         } catch (error) {
-          rejectDeferred(
-            error instanceof Error ? error : new Error(String(error)),
-          );
+          rejectDeferred(toBleError(error));
         }
       });
     return response;
@@ -536,21 +661,44 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
     command: number,
     payload: number[],
     expectedOperations: number[],
+    snapshot: SessionSnapshot,
   ): Promise<SpeedbikeFrame> {
     if (!this.device) {
-      return Promise.reject(new Error('Nenhum módulo conectado.'));
+      return Promise.reject(
+        new BleProtocolError('DISCONNECTED', 'Nenhum módulo conectado.'),
+      );
     }
     const frame = buildMessage(payload, operation, command);
+    const maxFrame = this.negotiatedMtu - ATT_OVERHEAD;
+    if (frame.length > maxFrame) {
+      return Promise.reject(
+        new BleProtocolError(
+          'MTU',
+          `Frame TF (${frame.length} bytes) excede o MTU real (${this.negotiatedMtu} bytes; máximo ${maxFrame} bytes).`,
+        ),
+      );
+    }
     let pending: PendingRequest;
     const response = new Promise<SpeedbikeFrame>((resolve, reject) => {
       pending = {
         command,
         operations: expectedOperations,
+        generation: snapshot.generation,
+        settled: false,
         resolve,
         reject,
         timer: setTimeout(() => {
+          if (pending.settled) {
+            return;
+          }
+          pending.settled = true;
           this.pending = this.pending.filter(item => item !== pending);
-          reject(new Error('Tempo esgotado aguardando resposta do módulo.'));
+          reject(
+            new BleProtocolError(
+              'TIMEOUT',
+              'Tempo esgotado aguardando resposta do módulo.',
+            ),
+          );
         }, this.config.requestTimeoutMs),
       };
       this.pending.push(pending);
@@ -558,12 +706,16 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
 
     // Falha de escrita rejeita apenas esta requisição.
     this.writeBytes(frame).catch(error => {
+      if (pending.settled) {
+        return;
+      }
+      pending.settled = true;
       const index = this.pending.indexOf(pending);
       if (index >= 0) {
         this.pending.splice(index, 1);
       }
       clearTimeout(pending.timer);
-      pending.reject(error instanceof Error ? error : new Error(String(error)));
+      pending.reject(toBleError(error));
     });
 
     return response;
@@ -573,22 +725,32 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
     const pending = this.pending;
     this.pending = [];
     pending.forEach(item => {
+      if (item.settled) {
+        return;
+      }
+      item.settled = true;
       clearTimeout(item.timer);
       item.reject(error);
     });
   }
 
-  private handleNotification(bytes: number[]): void {
+  private handleNotification(bytes: number[], generation: number): void {
+    if (generation !== this.connectionGeneration) {
+      return;
+    }
     if (this.streamBuffer.length > 2048) {
       this.streamBuffer = [];
     }
     this.streamBuffer = [...this.streamBuffer, ...bytes];
     const { frames, rest } = extractFrames(this.streamBuffer);
     this.streamBuffer = rest;
-    frames.forEach(frame => this.dispatch(frame));
+    frames.forEach(frame => this.dispatch(frame, generation));
   }
 
-  private dispatch(frame: SpeedbikeFrame): void {
+  private dispatch(frame: SpeedbikeFrame, generation: number): void {
+    if (generation !== this.connectionGeneration) {
+      return;
+    }
     if (frame.command === FrameCommands.dashboard) {
       const data = parseDashboard(frame.payload);
       if (data) {
@@ -619,36 +781,48 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
       }
     }
 
+    // Só casa com requisições da sessão atual; resposta tardia após timeout
+    // ou de sessão antiga não tem pedido pendente e é descartada.
     const index = this.pending.findIndex(
-      item => item.command === frame.command,
+      item =>
+        item.command === frame.command &&
+        !item.settled &&
+        item.generation === generation,
     );
     if (index < 0) {
       return;
     }
     const [pending] = this.pending.splice(index, 1);
+    pending.settled = true;
     clearTimeout(pending.timer);
     if (frame.operation === Operations.nack) {
-      pending.reject(new Error('Módulo recusou o comando (NACK).'));
+      pending.reject(
+        new BleProtocolError('NACK', 'Módulo recusou o comando (NACK).'),
+      );
       return;
     }
-    if (
-      frame.operation !== Operations.ack ||
-      !pending.operations.includes(frame.operation)
-    ) {
-      pending.reject(new Error('Resposta inesperada do módulo.'));
+    if (!pending.operations.includes(frame.operation)) {
+      pending.reject(
+        new BleProtocolError(
+          'UNEXPECTED_OP',
+          `Resposta inesperada do módulo (operação ${String.fromCharCode(frame.operation)}).`,
+        ),
+      );
       return;
     }
     pending.resolve(frame);
   }
 
-  private handleDisconnect(): void {
-    this.notification?.remove();
-    this.notification = null;
-    this.disconnectSubscription?.remove();
-    this.disconnectSubscription = null;
+  private handleDisconnect(generation = this.connectionGeneration): void {
+    if (generation !== this.connectionGeneration) {
+      return;
+    }
+    this.invalidateSession();
+    this.removeSubscriptions();
     this.device = null;
+    this.streamBuffer = [];
     this.lastDashboardAt = 0;
-    this.rejectAllPending(new Error('Módulo desconectado.'));
+    this.negotiatedMtu = DEFAULT_MTU;
     this.emitConnection(false, null);
   }
 
