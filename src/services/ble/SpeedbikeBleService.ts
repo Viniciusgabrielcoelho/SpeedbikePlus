@@ -68,6 +68,8 @@ export interface SpeedbikeBleService {
   isConnected(): boolean;
   /** true se algum frame de telemetria chegou há pouco (indica stream ativo). */
   hasRecentTelemetry(windowMs?: number): boolean;
+  /** Zera a marca de telemetria recente no início de uma nova conexão. */
+  clearRecentTelemetry?(): void;
 
   /** Informações do módulo (modelo, firmware, hardware, série). */
   getModuleInfo(): Promise<ModuleInformation | null>;

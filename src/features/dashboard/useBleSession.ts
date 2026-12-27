@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { bleService } from '../../services/ble';
+import type { DeviceInfo } from '../../types';
 import { useDeviceStore } from '../../store/useDeviceStore';
 import { useHistoryStore } from '../../store/useHistoryStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
@@ -24,55 +25,146 @@ export function useBleSession() {
   const [moduleAuthRequired, setModuleAuthRequired] = useState(false);
   const [authenticatingModule, setAuthenticatingModule] = useState(false);
   const authTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Geração local da sessão: invalida timers e respostas de conexões antigas. */
+  const authGeneration = useRef(0);
+  const authDeviceId = useRef<string | null>(null);
 
-  const scheduleAuthCheck = useCallback(() => {
+  const cancelAuthCheck = useCallback(() => {
     if (authTimer.current) {
       clearTimeout(authTimer.current);
-    }
-    authTimer.current = setTimeout(() => {
       authTimer.current = null;
-      if (
-        bleService.isConnected() &&
-        !bleService.hasRecentTelemetry(4000)
-      ) {
-        setModuleAuthRequired(true);
-      }
-    }, 3500);
+    }
   }, []);
+
+  const invalidateAuthCheck = useCallback(() => {
+    cancelAuthCheck();
+    authGeneration.current += 1;
+    authDeviceId.current = null;
+  }, [cancelAuthCheck]);
+
+  const trySavedPassword = useCallback(async (): Promise<boolean> => {
+    const saved = useSettingsStore.getState().modulePassword;
+    if (!saved) {
+      return false;
+    }
+    try {
+      return await bleService.authenticate(saved);
+    } catch {
+      return false;
+    }
+  }, []);
+
+  /**
+   * Avalia a necessidade de senha em qualquer caminho de conexão (Painel ou
+   * Dispositivos). Prefere a resposta explícita do protocolo (TFWX [10]);
+   * o timer por silêncio só roda se essa resposta não estiver disponível.
+   */
+  const beginAuthEvaluation = useCallback(
+    (info: DeviceInfo) => {
+      invalidateAuthCheck();
+      const generation = authGeneration.current;
+      const deviceId = info.id;
+      authDeviceId.current = deviceId;
+      setModuleAuthRequired(false);
+
+      const isCurrentSession = () =>
+        authGeneration.current === generation &&
+        authDeviceId.current === deviceId &&
+        bleService.isConnected();
+
+      const scheduleSilenceFallback = () => {
+        cancelAuthCheck();
+        authTimer.current = setTimeout(() => {
+          authTimer.current = null;
+          if (isCurrentSession() && !bleService.hasRecentTelemetry(4000)) {
+            setModuleAuthRequired(true);
+          }
+        }, 3500);
+      };
+
+      void (async () => {
+        let required: boolean | null = null;
+        try {
+          required = await bleService.checkPasswordRequired();
+        } catch {
+          // Resposta explícita indisponível: tenta a senha salva antes de
+          // recorrer à inferência por silêncio.
+        }
+        if (!isCurrentSession()) {
+          return;
+        }
+
+        if (required === null) {
+          if (await trySavedPassword()) {
+            if (!isCurrentSession()) {
+              return;
+            }
+            setModuleAuthRequired(false);
+            return;
+          }
+          scheduleSilenceFallback();
+          return;
+        }
+
+        if (required) {
+          // Senha salva aceita não deve reabrir o modal; se o módulo ainda
+          // exigir autenticação depois dela, o modal continua necessário.
+          if (await trySavedPassword()) {
+            if (!isCurrentSession()) {
+              return;
+            }
+            try {
+              const stillRequired = await bleService.checkPasswordRequired();
+              if (isCurrentSession()) {
+                setModuleAuthRequired(stillRequired);
+              }
+            } catch {
+              setModuleAuthRequired(false);
+            }
+            return;
+          }
+        }
+        setModuleAuthRequired(required);
+      })();
+    },
+    [cancelAuthCheck, invalidateAuthCheck, trySavedPassword],
+  );
 
   useEffect(() => {
     const offTelemetry = bleService.onTelemetry(setTelemetry);
     const offConnection = bleService.onConnectionChange((connected, info) => {
       setConnectedDevice(connected ? info : null);
-      if (!connected) {
-        if (authTimer.current) {
-          clearTimeout(authTimer.current);
-          authTimer.current = null;
-        }
+      if (!connected || !info) {
+        invalidateAuthCheck();
         resetTelemetry();
         setLastResponse(null);
         setModuleAuthRequired(false);
         return;
       }
-      // Vale para qualquer caminho de conexão (Painel ou Dispositivos):
-      // se a telemetria não começar, o módulo pode exigir senha.
-      scheduleAuthCheck();
+      beginAuthEvaluation(info);
     });
     return () => {
       offTelemetry();
       offConnection();
-      if (authTimer.current) {
-        clearTimeout(authTimer.current);
-        authTimer.current = null;
-      }
+      invalidateAuthCheck();
     };
-  }, [resetTelemetry, scheduleAuthCheck, setConnectedDevice, setTelemetry]);
+  }, [
+    beginAuthEvaluation,
+    invalidateAuthCheck,
+    resetTelemetry,
+    setConnectedDevice,
+    setTelemetry,
+  ]);
 
   const connect = useCallback(
     async (deviceId: string): Promise<boolean> => {
       setConnecting(true);
       setError(null);
+      invalidateAuthCheck();
       setModuleAuthRequired(false);
+      // A telemetria da conexão anterior não pode validar a nova sessão.
+      bleService.clearRecentTelemetry?.();
+      const generationBeforeConnect = authGeneration.current;
       try {
         const info = await bleService.connect(deviceId);
         setConnectedDevice(info);
@@ -82,19 +174,13 @@ export function useBleSession() {
           description: info.name,
           deviceId: info.id,
         });
-        // Senha já guardada: autentica sem pedir de novo.
-        const saved = useSettingsStore.getState().modulePassword;
-        if (saved) {
-          try {
-            await bleService.authenticate(saved);
-          } catch {
-            // Se a senha guardada falhar, o modal abaixo pede de novo.
-          }
+        // Transports sem evento de conexão ainda passam pela mesma avaliação.
+        if (authGeneration.current === generationBeforeConnect) {
+          beginAuthEvaluation(info);
         }
-        // Sem telemetria em alguns segundos: pede a senha (se ainda não).
-        scheduleAuthCheck();
         return true;
       } catch (cause) {
+        invalidateAuthCheck();
         setError(
           cause instanceof Error
             ? cause.message
@@ -105,7 +191,12 @@ export function useBleSession() {
         setConnecting(false);
       }
     },
-    [addEntry, scheduleAuthCheck, setConnectedDevice],
+    [
+      addEntry,
+      beginAuthEvaluation,
+      invalidateAuthCheck,
+      setConnectedDevice,
+    ],
   );
 
   /** Fecha o pedido de senha do módulo sem autenticar. */
@@ -184,6 +275,7 @@ export function useBleSession() {
 
   const disconnect = useCallback(async () => {
     setError(null);
+    invalidateAuthCheck();
     setModuleAuthRequired(false);
     try {
       await bleService.disconnect();
@@ -195,7 +287,7 @@ export function useBleSession() {
         cause instanceof Error ? cause.message : 'Falha ao desconectar.',
       );
     }
-  }, [addEntry, resetTelemetry, setConnectedDevice]);
+  }, [addEntry, invalidateAuthCheck, resetTelemetry, setConnectedDevice]);
 
   const ping = useCallback(async () => {
     try {
