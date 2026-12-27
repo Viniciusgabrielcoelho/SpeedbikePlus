@@ -136,14 +136,17 @@ function enqueueConfigWrite(
       try {
         await run(ctx);
       } catch (error) {
-        recordSyncError(
+        const errorCode =
           error instanceof SyncError
             ? error.code
-            : priority === 'emergency'
-              ? 'EMERGENCY_FAILED'
-              : 'CONFIG_SYNC_FAILED',
-          error,
-        );
+            : error instanceof Error &&
+                'code' in error &&
+                typeof (error as { code?: unknown }).code === 'string'
+              ? `${priority === 'emergency' ? 'EMERGENCY_' : ''}${(error as { code: string }).code}`
+              : priority === 'emergency'
+                ? 'EMERGENCY_FAILED'
+                : 'CONFIG_SYNC_FAILED';
+        recordSyncError(errorCode, error);
       } finally {
         finish();
       }
@@ -394,6 +397,7 @@ export async function emergencyDisableTwoStep(): Promise<boolean> {
     return false;
   }
   cancelPendingNonCriticalWrites();
+  bleService.clearPendingRequests?.();
   useSyncStatusStore.getState().setSyncing();
 
   const deadlineAt = Date.now() + EMERGENCY_DEADLINE_MS;

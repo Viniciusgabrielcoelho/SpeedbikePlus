@@ -70,6 +70,8 @@ export interface SpeedbikeBleService {
   hasRecentTelemetry(windowMs?: number): boolean;
   /** Zera a marca de telemetria recente no início de uma nova conexão. */
   clearRecentTelemetry?(): void;
+  /** Cancela requisições ainda não iniciadas na fila interna (sem interromper o frame em voo). */
+  clearPendingRequests?(): void;
 
   /** Informações do módulo (modelo, firmware, hardware, série). */
   getModuleInfo(): Promise<ModuleInformation | null>;

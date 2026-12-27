@@ -117,6 +117,12 @@ async function ensureBlePermissions(): Promise<void> {
   }
 }
 
+interface QueuedRequest {
+  snapshot: SessionSnapshot;
+  run: () => Promise<void>;
+  reject: (error: Error) => void;
+}
+
 interface PendingRequest {
   command: number;
   /** Operações de resposta aceitas para casar com esta requisição. */
@@ -155,7 +161,8 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
   private connectionGeneration = 0;
   /** Dispositivo da sessão atual; null quando desconectado. */
   private connectedDeviceId: string | null = null;
-  private requestChain: Promise<void> = Promise.resolve();
+  private requestQueue: QueuedRequest[] = [];
+  private drainingQueue = false;
   private connectionChain: Promise<void> = Promise.resolve();
   private readonly telemetryListeners = new Set<TelemetryListener>();
   private readonly connectionListeners = new Set<ConnectionListener>();
@@ -283,6 +290,7 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
   private invalidateSession(): void {
     this.connectionGeneration += 1;
     this.connectedDeviceId = null;
+    this.rejectQueuedRequests(staleSessionError());
     this.rejectAllPending(staleSessionError());
   }
 
@@ -497,6 +505,19 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
     return Date.now() - this.lastDashboardAt < windowMs;
   }
 
+  /** Zera a marca de telemetria recente no início de uma nova conexão. */
+  clearRecentTelemetry(): void {
+    this.lastDashboardAt = 0;
+  }
+
+  /**
+   * Rejeita requisições ainda não iniciadas na fila interna, mantendo o frame
+   * BLE já em voo intacto (evita resposta tardia casar com outro comando).
+   */
+  clearPendingRequests(): void {
+    this.rejectQueuedRequests(staleSessionError());
+  }
+
   async getModuleInfo(): Promise<ModuleInformation | null> {
     const frame = await this.request(Operations.get, FrameCommands.information, [1]);
     const info = parseInformation(frame.payload);
@@ -635,9 +656,10 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
       resolveDeferred = resolve;
       rejectDeferred = reject;
     });
-    this.requestChain = this.requestChain
-      .catch(() => undefined)
-      .then(async () => {
+    this.requestQueue.push({
+      snapshot,
+      reject: rejectDeferred,
+      run: async () => {
         try {
           this.assertSameSession(snapshot);
           const frame = await this.performRequest(
@@ -652,8 +674,40 @@ export class BleSpeedbikeTransport implements SpeedbikeBleService {
         } catch (error) {
           rejectDeferred(toBleError(error));
         }
-      });
+      },
+    });
+    void this.drainRequestQueue();
     return response;
+  }
+
+  private async drainRequestQueue(): Promise<void> {
+    if (this.drainingQueue) {
+      return;
+    }
+    this.drainingQueue = true;
+    try {
+      while (this.requestQueue.length > 0) {
+        const next = this.requestQueue.shift()!;
+        if (
+          next.snapshot.generation !== this.connectionGeneration ||
+          next.snapshot.deviceId !== this.connectedDeviceId
+        ) {
+          next.reject(staleSessionError());
+          continue;
+        }
+        await next.run();
+      }
+    } finally {
+      this.drainingQueue = false;
+      if (this.requestQueue.length > 0) {
+        void this.drainRequestQueue();
+      }
+    }
+  }
+
+  private rejectQueuedRequests(error: Error): void {
+    const queued = this.requestQueue.splice(0);
+    queued.forEach(item => item.reject(error));
   }
 
   private performRequest(
