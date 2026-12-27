@@ -13,7 +13,7 @@ import com.facebook.react.uimanager.ViewManager
 class CockpitPackage : ReactPackage {
   @Suppress("OVERRIDE_DEPRECATION")
   override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> =
-      listOf(CockpitModule(reactContext))
+      listOf(CockpitModule(reactContext), SecureStorageModule(reactContext))
 
   override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> =
       emptyList()

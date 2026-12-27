@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
+import { SECURE_KEYS, secureStorage } from '../services/secureStorage';
 import type { ModuleSettings, TwoStepSettings } from '../types';
 
 /** Funções que podem ser atribuídas aos botões físicos do módulo. */
@@ -40,8 +41,8 @@ interface SettingsState {
   gearShiftAlertEnabled: boolean;
   popsEnabled: boolean;
   /**
-   * Senha do módulo guardada para reconectar sem digitar de novo.
-   * Fica em AsyncStorage local (mesmo comportamento do app oficial).
+   * Senha do módulo em memória; persistida apenas no AndroidKeyStore,
+   * nunca no AsyncStorage.
    */
   modulePassword: string | null;
   twoStepExtras: TwoStepExtras;
@@ -53,7 +54,8 @@ interface SettingsState {
   setTwoStepEnabled: (enabled: boolean) => void;
   setGearShiftAlertEnabled: (enabled: boolean) => void;
   setPopsEnabled: (enabled: boolean) => void;
-  setModulePassword: (password: string | null) => void;
+  loadModulePassword: () => Promise<string | null>;
+  setModulePassword: (password: string | null) => Promise<void>;
   setTwoStepExtras: (patch: Partial<TwoStepExtras>) => void;
   setButtonFunction: (
     button: keyof ButtonMapping,
@@ -115,7 +117,32 @@ export const useSettingsStore = create<SettingsState>()(
 
       setPopsEnabled: enabled => set({ popsEnabled: enabled }),
 
-      setModulePassword: password => set({ modulePassword: password }),
+      loadModulePassword: async () => {
+        try {
+          const saved = await secureStorage.getSecret(SECURE_KEYS.MODULE_PASSWORD);
+          set({ modulePassword: saved });
+          return saved;
+        } catch {
+          set({ modulePassword: null });
+          return null;
+        }
+      },
+
+      setModulePassword: async password => {
+        if (password) {
+          const ok = await secureStorage.setSecret(
+            SECURE_KEYS.MODULE_PASSWORD,
+            password,
+          );
+          if (!ok) {
+            throw new Error('Falha ao salvar a senha do módulo.');
+          }
+          set({ modulePassword: password });
+          return;
+        }
+        await secureStorage.deleteSecret(SECURE_KEYS.MODULE_PASSWORD);
+        set({ modulePassword: null });
+      },
 
       setTwoStepExtras: patch =>
         set(state => ({
@@ -130,7 +157,8 @@ export const useSettingsStore = create<SettingsState>()(
       setModuleFirmwareVersion: version =>
         set({ moduleFirmwareVersion: version }),
 
-      resetSettings: () =>
+      resetSettings: () => {
+        void secureStorage.deleteSecret(SECURE_KEYS.MODULE_PASSWORD).catch(() => undefined);
         set({
           settings: defaultModuleSettings,
           rpmMaxEnabled: true,
@@ -140,11 +168,21 @@ export const useSettingsStore = create<SettingsState>()(
           twoStepExtras: { ignitionCut: 4, fuelCut: 9, shotInterval: 3.2 },
           buttonMapping: defaultButtonMapping,
           moduleFirmwareVersion: DEFAULT_FIRMWARE_VERSION,
-        }),
+        });
+      },
     }),
     {
       name: 'speedbike.settings',
       storage: createJSONStorage(() => AsyncStorage),
+      partialize: state => ({
+        settings: state.settings,
+        rpmMaxEnabled: state.rpmMaxEnabled,
+        gearShiftAlertEnabled: state.gearShiftAlertEnabled,
+        popsEnabled: state.popsEnabled,
+        twoStepExtras: state.twoStepExtras,
+        buttonMapping: state.buttonMapping,
+        moduleFirmwareVersion: state.moduleFirmwareVersion,
+      }),
     },
   ),
 );

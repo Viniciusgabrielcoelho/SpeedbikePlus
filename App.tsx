@@ -1,9 +1,11 @@
+import { useEffect } from 'react';
 import { StatusBar } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useModuleConfigSync } from './src/features/config/useModuleConfigSync';
 import { useSafetyAlerts } from './src/features/dashboard/useSafetyAlerts';
 import { useTwoStepCutLog } from './src/features/dashboard/useTwoStepCutLog';
 import { RootNavigator } from './src/navigation/RootNavigator';
+import { useSettingsStore } from './src/store/useSettingsStore';
 
 function App() {
   // Sincroniza os ajustes do app com o módulo, em qualquer tela.
@@ -12,6 +14,9 @@ function App() {
   useTwoStepCutLog();
   // Alertas de temperatura/tensão com histerese, sem interromper a tela.
   useSafetyAlerts();
+  useEffect(() => {
+    void useSettingsStore.getState().loadModulePassword();
+  }, []);
 
   return (
     <SafeAreaProvider>

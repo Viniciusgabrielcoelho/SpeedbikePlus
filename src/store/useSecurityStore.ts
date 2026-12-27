@@ -1,27 +1,62 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
+import {
+  MIN_PBKDF2_ITERATIONS,
+  SECURE_KEYS,
+  secureStorage,
+} from '../services/secureStorage';
 
-const SALT = 'speedbike-plus::pin::v1';
+const LEGACY_SALT = 'speedbike-plus::pin::v1';
+const PBKDF2_PREFIX = 'pbkdf2';
 
 /** Tentativas erradas antes do bloqueio temporário. */
 export const MAX_PIN_ATTEMPTS = 3;
-/** Tempo de espera após esgotar as tentativas (30 segundos). */
-export const PIN_LOCKOUT_MS = 30_000;
+/** Espera base (30 s), duplicada a cada bloqueio até o teto de 10 min. */
+export const PIN_LOCKOUT_BASE_MS = 30_000;
+export const PIN_LOCKOUT_MAX_MS = 10 * 60_000;
 
-/**
- * Hash FNV-1a de 32 bits com salt fixo.
- * É suficiente para um PIN local de 6 dígitos nesta fase, mas NÃO é
- * criptografia forte nem substitui o armazenamento seguro do dispositivo.
- */
+/** Hash FNV-1a legado, mantido somente para migrar PINs antigos. */
 export function hashPin(pin: string): string {
   let hash = 0x811c9dc5;
-  const input = `${SALT}:${pin}`;
+  const input = `${LEGACY_SALT}:${pin}`;
   for (let i = 0; i < input.length; i += 1) {
     hash ^= input.charCodeAt(i);
     hash = Math.imul(hash, 0x01000193);
   }
   return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+function isLegacyHash(hash: string | null): boolean {
+  return Boolean(hash && /^[0-9a-f]{8}$/.test(hash));
+}
+
+function parseKdfHash(hash: string | null): {
+  iterations: number;
+  salt: string;
+  derived: string;
+} | null {
+  if (!hash) {
+    return null;
+  }
+  const parts = hash.split('$');
+  if (parts.length !== 4 || parts[0] !== PBKDF2_PREFIX) {
+    return null;
+  }
+  const iterations = Number(parts[1]);
+  if (!Number.isInteger(iterations) || iterations < MIN_PBKDF2_ITERATIONS) {
+    return null;
+  }
+  return { iterations, salt: parts[2], derived: parts[3] };
+}
+
+function derivePinHash(pin: string, salt: string): string {
+  const derived = secureStorage.pbkdf2HashSync(
+    pin,
+    salt,
+    MIN_PBKDF2_ITERATIONS,
+  );
+  return `${PBKDF2_PREFIX}$${MIN_PBKDF2_ITERATIONS}$${salt}$${derived}`;
 }
 
 interface SecurityState {
@@ -30,6 +65,8 @@ interface SecurityState {
   failedAttempts: number;
   /** Timestamp (ms) até quando novas tentativas estão bloqueadas. */
   lockedUntil: number | null;
+  /** Quantos bloqueios já ocorreram (espera crescente persistente). */
+  lockoutCount: number;
   setPin: (pin: string) => void;
   verifyPin: (pin: string) => boolean;
   unlock: (pin: string) => boolean;
@@ -43,107 +80,154 @@ function isValidPin(pin: string): boolean {
   return /^\d{6}$/.test(pin);
 }
 
+function lockoutDelay(count: number): number {
+  return Math.min(
+    PIN_LOCKOUT_MAX_MS,
+    PIN_LOCKOUT_BASE_MS * Math.pow(2, Math.max(0, count - 1)),
+  );
+}
+
 export const useSecurityStore = create<SecurityState>()(
   persist(
-    (set, get) => ({
-      pinHash: null,
-      locked: false,
-      failedAttempts: 0,
-      lockedUntil: null,
-
-      setPin: pin => {
-        if (!isValidPin(pin)) {
-          throw new Error('O PIN deve ter exatamente 6 dígitos.');
-        }
-        set({
-          pinHash: hashPin(pin),
-          locked: false,
-          failedAttempts: 0,
-          lockedUntil: null,
-        });
-      },
-
-      verifyPin: pin => {
-        const { pinHash, lockedUntil } = get();
-        if (
-          !pinHash ||
-          !isValidPin(pin) ||
-          (lockedUntil !== null && Date.now() < lockedUntil)
-        ) {
+    (set, get) => {
+      /** Compara PIN e migra hash FNV-1a legado para PBKDF2 com salt. */
+      const matchesPin = (pin: string): boolean => {
+        const { pinHash } = get();
+        if (!pinHash) {
           return false;
         }
-        return pinHash === hashPin(pin);
-      },
-
-      unlock: pin => {
-        const { pinHash, lockedUntil, failedAttempts } = get();
-        if (!pinHash || !isValidPin(pin)) {
-          return false;
+        const kdf = parseKdfHash(pinHash);
+        if (kdf) {
+          return derivePinHash(pin, kdf.salt) === pinHash;
         }
-        if (lockedUntil !== null && Date.now() < lockedUntil) {
-          return false;
-        }
-        // Tempo de espera encerrado (ou inexistente): a contagem recomeça.
-        const attemptsSoFar = lockedUntil !== null ? 0 : failedAttempts;
-        if (lockedUntil !== null) {
-          set({ lockedUntil: null, failedAttempts: 0 });
-        }
-
-        const ok = pinHash === hashPin(pin);
-        if (ok) {
-          set({ locked: false, failedAttempts: 0, lockedUntil: null });
-          return true;
-        }
-
-        const attempts = attemptsSoFar + 1;
-        if (attempts >= MAX_PIN_ATTEMPTS) {
-          set({
-            failedAttempts: MAX_PIN_ATTEMPTS,
-            lockedUntil: Date.now() + PIN_LOCKOUT_MS,
-          });
-        } else {
-          set({ failedAttempts: attempts });
+        if (isLegacyHash(pinHash)) {
+          const ok = pinHash === hashPin(pin);
+          if (ok) {
+            const salt = secureStorage.generateSaltSync();
+            set({ pinHash: derivePinHash(pin, salt) });
+          }
+          return ok;
         }
         return false;
-      },
+      };
 
-      lock: () => set({ locked: true }),
+      return {
+        pinHash: null,
+        locked: false,
+        failedAttempts: 0,
+        lockedUntil: null,
+        lockoutCount: 0,
 
-      changePin: (currentPin, nextPin) => {
-        if (!get().unlock(currentPin) || !isValidPin(nextPin)) {
+        setPin: pin => {
+          if (!isValidPin(pin)) {
+            throw new Error('O PIN deve ter exatamente 6 dígitos.');
+          }
+          const salt = secureStorage.generateSaltSync();
+          set({
+            pinHash: derivePinHash(pin, salt),
+            locked: false,
+            failedAttempts: 0,
+            lockedUntil: null,
+            lockoutCount: 0,
+          });
+        },
+
+        verifyPin: pin => {
+          const { pinHash, lockedUntil } = get();
+          if (
+            !pinHash ||
+            !isValidPin(pin) ||
+            (lockedUntil !== null && Date.now() < lockedUntil)
+          ) {
+            return false;
+          }
+          return matchesPin(pin);
+        },
+
+        unlock: pin => {
+          const { pinHash, lockedUntil, failedAttempts, lockoutCount } = get();
+          if (!pinHash || !isValidPin(pin)) {
+            return false;
+          }
+          if (lockedUntil !== null && Date.now() < lockedUntil) {
+            return false;
+          }
+          // Tempo de espera encerrado (ou inexistente): a contagem recomeça.
+          const attemptsSoFar = lockedUntil !== null ? 0 : failedAttempts;
+          if (lockedUntil !== null) {
+            set({ lockedUntil: null, failedAttempts: 0 });
+          }
+
+          if (matchesPin(pin)) {
+            set({
+              locked: false,
+              failedAttempts: 0,
+              lockedUntil: null,
+              lockoutCount: 0,
+            });
+            return true;
+          }
+
+          const attempts = attemptsSoFar + 1;
+          if (attempts >= MAX_PIN_ATTEMPTS) {
+            const nextCount = lockoutCount + 1;
+            set({
+              failedAttempts: MAX_PIN_ATTEMPTS,
+              lockoutCount: nextCount,
+              lockedUntil: Date.now() + lockoutDelay(nextCount),
+            });
+          } else {
+            set({ failedAttempts: attempts });
+          }
           return false;
-        }
-        set({
-          pinHash: hashPin(nextPin),
-          locked: false,
-          failedAttempts: 0,
-          lockedUntil: null,
-        });
-        return true;
-      },
+        },
 
-      clearExpiredLockout: () => {
-        const { lockedUntil } = get();
-        if (lockedUntil !== null && Date.now() >= lockedUntil) {
-          set({ lockedUntil: null, failedAttempts: 0 });
-        }
-      },
+        lock: () => set({ locked: true }),
 
-      resetSecurity: () =>
-        set({
-          pinHash: null,
-          locked: false,
-          failedAttempts: 0,
-          lockedUntil: null,
-        }),
-    }),
+        changePin: (currentPin, nextPin) => {
+          if (!get().unlock(currentPin) || !isValidPin(nextPin)) {
+            return false;
+          }
+          const salt = secureStorage.generateSaltSync();
+          set({
+            pinHash: derivePinHash(nextPin, salt),
+            locked: false,
+            failedAttempts: 0,
+            lockedUntil: null,
+            lockoutCount: 0,
+          });
+          return true;
+        },
+
+        clearExpiredLockout: () => {
+          const { lockedUntil } = get();
+          if (lockedUntil !== null && Date.now() >= lockedUntil) {
+            set({ lockedUntil: null, failedAttempts: 0 });
+          }
+        },
+
+        resetSecurity: () => {
+          void secureStorage.deleteSecret(SECURE_KEYS.PIN_SALT).catch(() => undefined);
+          void secureStorage.deleteSecret(SECURE_KEYS.MODULE_PASSWORD).catch(() => undefined);
+          set({
+            pinHash: null,
+            locked: false,
+            failedAttempts: 0,
+            lockedUntil: null,
+            lockoutCount: 0,
+          });
+        },
+      };
+    },
     {
       name: 'speedbike.security',
       storage: createJSONStorage(() => AsyncStorage),
       partialize: state => ({
         pinHash: state.pinHash,
         locked: state.locked,
+        failedAttempts: state.failedAttempts,
         lockedUntil: state.lockedUntil,
+        lockoutCount: state.lockoutCount,
       }),
     },
   ),
