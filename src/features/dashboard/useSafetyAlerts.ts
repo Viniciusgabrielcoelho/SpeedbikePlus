@@ -71,11 +71,21 @@ export function useSafetyAlerts(): void {
 
       const now = Date.now();
       let alert: ActiveAlert | null = null;
+      const pickAlert = (candidate: ActiveAlert) => {
+        if (
+          !alert ||
+          (candidate.severity === 'danger' && alert.severity !== 'danger')
+        ) {
+          alert = candidate;
+        }
+      };
 
+      const tempEscalated =
+        current.tempLevel === 'warning' && tempLevel === 'danger';
       if (
         tempLevel !== 'ok' &&
         tempLevel !== current.tempLevel &&
-        now - current.lastTempAt >= COOLDOWN_MS
+        (tempEscalated || now - current.lastTempAt >= COOLDOWN_MS)
       ) {
         current.lastTempAt = now;
         const severity = tempLevel === 'danger' ? 'danger' : 'warning';
@@ -87,17 +97,19 @@ export function useSafetyAlerts(): void {
               : 'Temperatura alta do motor',
           description: `${Math.round(temp)} °C · limite ${TEMP_WARN_ON} °C`,
         });
-        alert = {
+        pickAlert({
           kind: 'temperature',
           severity,
           message: `Motor a ${Math.round(temp)} °C`,
-        };
+        });
       }
 
+      const voltEscalated =
+        current.voltLevel === 'warning' && voltLevel === 'danger';
       if (
         voltLevel !== 'ok' &&
         voltLevel !== current.voltLevel &&
-        now - current.lastVoltAt >= COOLDOWN_MS
+        (voltEscalated || now - current.lastVoltAt >= COOLDOWN_MS)
       ) {
         current.lastVoltAt = now;
         const severity = voltLevel === 'danger' ? 'danger' : 'warning';
@@ -107,11 +119,11 @@ export function useSafetyAlerts(): void {
             severity === 'danger' ? 'Tensão crítica da bateria' : 'Bateria baixa',
           description: `${volt.toFixed(1)} V · verifique carga e alternador`,
         });
-        alert = {
+        pickAlert({
           kind: 'battery',
           severity,
           message: `Bateria a ${volt.toFixed(1)} V`,
-        };
+        });
       }
 
       current.tempLevel = tempLevel;
@@ -130,6 +142,8 @@ export function useSafetyAlerts(): void {
     });
 
     const offConnection = bleService.onConnectionChange(connected => {
+      state.current.lastTempAt = 0;
+      state.current.lastVoltAt = 0;
       if (!connected) {
         state.current.tempLevel = 'ok';
         state.current.voltLevel = 'ok';

@@ -35,15 +35,17 @@ export function useTelemetryRecorder() {
   const [count, setCount] = useState(0);
   const samples = useRef<Telemetry[]>([]);
   const lastAt = useRef(0);
+  const sessionRef = useRef(0);
 
   useEffect(() => {
     if (!recording) {
       return;
     }
-    samples.current = [];
-    lastAt.current = 0;
-    setCount(0);
+    const activeSession = sessionRef.current;
     return bleService.onTelemetry(sample => {
+      if (sessionRef.current !== activeSession) {
+        return;
+      }
       const now = Date.now();
       if (now - lastAt.current < SAMPLE_INTERVAL_MS) {
         return;
@@ -58,21 +60,28 @@ export function useTelemetryRecorder() {
   }, [recording]);
 
   const start = useCallback(() => {
+    sessionRef.current += 1;
+    samples.current = [];
+    lastAt.current = 0;
+    setCount(0);
     setRecording(true);
   }, []);
 
   const stopAndShare = useCallback(async () => {
+    sessionRef.current += 1;
     setRecording(false);
     const rows = samples.current;
     samples.current = [];
+    lastAt.current = 0;
+    setCount(0);
     if (!rows.length) {
       return;
     }
     const csv = [CSV_HEADER, ...rows.map(csvRow)].join('\n');
     try {
       await Share.share({ title: 'Speedbike+ telemetria', message: csv });
-    } catch {
-      // Compartilhamento cancelado pelo usuário.
+    } catch (error) {
+      console.warn('[telemetryRecorder] falha ao compartilhar CSV', error);
     }
   }, []);
 

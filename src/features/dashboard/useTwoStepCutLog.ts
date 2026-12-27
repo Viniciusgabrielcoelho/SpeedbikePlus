@@ -13,7 +13,7 @@ export function useTwoStepCutLog(): void {
   const lastLoggedAt = useRef(0);
 
   useEffect(() => {
-    return bleService.onTelemetry(telemetry => {
+    const offTelemetry = bleService.onTelemetry(telemetry => {
       const { settings } = useSettingsStore.getState();
       if (!settings.twoStep.enabled) {
         return;
@@ -26,11 +26,30 @@ export function useTwoStepCutLog(): void {
         return;
       }
       lastLoggedAt.current = now;
+      const parts = [
+        `${Math.round(telemetry.rpm)} RPM`,
+        `limite ${settings.twoStep.rpm} RPM`,
+      ];
+      if (telemetry.temperature > 0) {
+        parts.push(`${Math.round(telemetry.temperature)} °C`);
+      }
+      if (telemetry.battery > 0) {
+        parts.push(`${telemetry.battery.toFixed(1)} V`);
+      }
       useHistoryStore.getState().addEntry({
         type: 'command',
-        title: 'Corte de giro (Two Step)',
-        description: `${Math.round(telemetry.rpm)} RPM · limite ${settings.twoStep.rpm} RPM · ${Math.round(telemetry.temperature)} °C · ${telemetry.battery.toFixed(1)} V`,
+        title: 'Faixa de corte (Two Step)',
+        description: parts.join(' · '),
       });
     });
+
+    const offConnection = bleService.onConnectionChange(() => {
+      lastLoggedAt.current = 0;
+    });
+
+    return () => {
+      offTelemetry();
+      offConnection();
+    };
   }, []);
 }
