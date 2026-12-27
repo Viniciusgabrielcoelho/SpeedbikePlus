@@ -163,8 +163,10 @@ danificar o motor; valide sempre em ambiente controlado.
   apagar dados ainda são demonstrações locais, sem gravação no módulo.
 - **BLE em segundo plano**: sem serviço foreground; a telemetria exige o app em
   primeiro plano.
-- **Segurança local**: sem backend. A senha do módulo fica no AsyncStorage e o
-  PIN usa hash local simples (FNV-1a); não substitui armazenamento seguro.
+- **Segurança local**: sem backend. A senha do módulo fica criptografada no
+  AndroidKeyStore (`AES/GCM/NoPadding`, com migração automática de valores
+  antigos do AsyncStorage) e o PIN usa `PBKDF2WithHmacSHA256` com salt único e
+  lockout progressivo (o hash FNV-1a legado é migrado automaticamente no uso).
 - **Mapas, rotas e privacidade**: o Cockpit usa MapLibre + OpenFreeMap
   (`© OpenStreetMap · OpenFreeMap`), sem chave de API. Ao traçar rota, o destino
   e a posição do GPS são enviados aos serviços públicos Nominatim e OSRM; evite

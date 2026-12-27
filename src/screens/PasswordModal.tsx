@@ -91,7 +91,7 @@ export interface PinEntryModalProps {
 
 /**
  * Modal genérico de senha do acerto (6 dígitos).
- * Valida via useSecurityStore.unlock, que por sua vez usa verifyPin.
+ * Valida via useSecurityStore.unlock (PBKDF2 com salt e lockout progressivo).
  * Quando ainda não existe senha cadastrada, permite criar uma na hora.
  */
 export function PinEntryModal({

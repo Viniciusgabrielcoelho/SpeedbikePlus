@@ -160,7 +160,7 @@ class CockpitModule(reactContext: ReactApplicationContext) :
         playbackState == PlaybackState.STATE_BUFFERING
   }
 
-  /** Retorna a sessão em reprodução (ou a primeira ativa), liberando as demais. */
+  /** Retorna a sessão em reprodução (ou a primeira ativa). */
   private fun activeController(): MediaController? {
     if (!hasNotificationAccess()) {
       return null
