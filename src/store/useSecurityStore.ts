@@ -50,13 +50,13 @@ function parseKdfHash(hash: string | null): {
   return { iterations, salt: parts[2], derived: parts[3] };
 }
 
-function derivePinHash(pin: string, salt: string): string {
-  const derived = secureStorage.pbkdf2HashSync(
-    pin,
-    salt,
-    MIN_PBKDF2_ITERATIONS,
-  );
-  return `${PBKDF2_PREFIX}$${MIN_PBKDF2_ITERATIONS}$${salt}$${derived}`;
+function derivePinHash(
+  pin: string,
+  salt: string,
+  iterations: number = MIN_PBKDF2_ITERATIONS,
+): string {
+  const derived = secureStorage.pbkdf2HashSync(pin, salt, iterations);
+  return `${PBKDF2_PREFIX}$${iterations}$${salt}$${derived}`;
 }
 
 interface SecurityState {
@@ -98,7 +98,7 @@ export const useSecurityStore = create<SecurityState>()(
         }
         const kdf = parseKdfHash(pinHash);
         if (kdf) {
-          return derivePinHash(pin, kdf.salt) === pinHash;
+          return derivePinHash(pin, kdf.salt, kdf.iterations) === pinHash;
         }
         if (isLegacyHash(pinHash)) {
           const ok = pinHash === hashPin(pin);

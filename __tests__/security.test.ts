@@ -116,4 +116,47 @@ describe('segurança local: PIN com KDF/salt e lockout progressivo', () => {
     expect(secureStorage.deleteSecret).toHaveBeenCalledWith('module_password');
     expect(settings.getState().modulePassword).toBeNull();
   });
+
+  it('migra modulePassword legado em texto puro do AsyncStorage para o AndroidKeyStore', async () => {
+    const asyncStorage =
+      require('@react-native-async-storage/async-storage').default;
+    const legacyPayload = JSON.stringify({
+      state: {
+        modulePassword: '987654',
+        popsEnabled: true,
+      },
+      version: 0,
+    });
+    (asyncStorage.getItem as jest.Mock).mockResolvedValueOnce(legacyPayload);
+    (secureStorage.getSecret as jest.Mock).mockResolvedValueOnce(null);
+    (secureStorage.setSecret as jest.Mock).mockResolvedValueOnce(true);
+
+    const loaded = await settings.getState().loadModulePassword();
+
+    expect(loaded).toBe('987654');
+    expect(settings.getState().modulePassword).toBe('987654');
+    expect(secureStorage.setSecret).toHaveBeenCalledWith(
+      'module_password',
+      '987654',
+    );
+    const savedCall = (asyncStorage.setItem as jest.Mock).mock.calls.find(
+      (call: [string, string]) => call[0] === 'speedbike.settings',
+    );
+    expect(savedCall).toBeDefined();
+    expect(JSON.parse(savedCall[1]).state.modulePassword).toBeUndefined();
+    expect(JSON.parse(savedCall[1]).state.popsEnabled).toBe(true);
+  });
+
+  it('respeita o número de iterações salvo no hash PBKDF2 ao validar o PIN', () => {
+    store.setState({
+      pinHash: 'pbkdf2$250000$salt-custom$kdf-250000-salt-custom-123456',
+      lockedUntil: null,
+    });
+    expect(store.getState().unlock('123456')).toBe(true);
+    expect(secureStorage.pbkdf2HashSync).toHaveBeenCalledWith(
+      '123456',
+      'salt-custom',
+      250000,
+    );
+  });
 });

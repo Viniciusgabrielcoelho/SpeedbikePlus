@@ -120,8 +120,36 @@ export const useSettingsStore = create<SettingsState>()(
       loadModulePassword: async () => {
         try {
           const saved = await secureStorage.getSecret(SECURE_KEYS.MODULE_PASSWORD);
-          set({ modulePassword: saved });
-          return saved;
+          if (saved !== null) {
+            set({ modulePassword: saved });
+            return saved;
+          }
+          // Migra senha legada gravada em texto puro no AsyncStorage (speedbike.settings)
+          // para o AndroidKeyStore e remove o campo antigo imediatamente.
+          const raw = await AsyncStorage.getItem('speedbike.settings');
+          if (raw) {
+            const parsed = JSON.parse(raw) as {
+              state?: Record<string, unknown>;
+            };
+            const legacy = parsed?.state?.modulePassword;
+            if (typeof legacy === 'string' && legacy.length > 0) {
+              const migrated = await secureStorage.setSecret(
+                SECURE_KEYS.MODULE_PASSWORD,
+                legacy,
+              );
+              if (migrated) {
+                delete parsed.state!.modulePassword;
+                await AsyncStorage.setItem(
+                  'speedbike.settings',
+                  JSON.stringify(parsed),
+                );
+                set({ modulePassword: legacy });
+                return legacy;
+              }
+            }
+          }
+          set({ modulePassword: null });
+          return null;
         } catch {
           set({ modulePassword: null });
           return null;
