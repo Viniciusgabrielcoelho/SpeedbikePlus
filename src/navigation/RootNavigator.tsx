@@ -86,6 +86,18 @@ const tabStyles = StyleSheet.create({
   },
 });
 
+function RouteTabIcon({
+  routeName,
+  color,
+  focused,
+}: {
+  routeName: keyof MainTabParamList;
+  color: string;
+  focused: boolean;
+}) {
+  return <TabIcon name={TAB_ICONS[routeName]} color={color} focused={focused} />;
+}
+
 function MainTabs() {
   return (
     <Tab.Navigator
@@ -107,7 +119,11 @@ function MainTabs() {
           textTransform: 'uppercase',
         },
         tabBarIcon: ({ color, focused }) => (
-          <TabIcon name={TAB_ICONS[route.name]} color={color} focused={focused} />
+          <RouteTabIcon
+            routeName={route.name}
+            color={color}
+            focused={focused}
+          />
         ),
       })}>
       <Tab.Screen

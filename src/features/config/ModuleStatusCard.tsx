@@ -7,6 +7,7 @@ import {
   voltageToPercent,
 } from '../dashboard';
 import { useSettingsStore } from '../../store/useSettingsStore';
+import { useSyncStatusStore } from '../../store/useSyncStatusStore';
 import { colors, spacing } from '../../theme';
 
 export function ModuleStatusCard() {
@@ -14,6 +15,7 @@ export function ModuleStatusCard() {
   const firmwareVersion = useSettingsStore(
     state => state.moduleFirmwareVersion,
   );
+  const syncStatus = useSyncStatusStore(state => state.status);
 
   const hasVoltage = connected && telemetry.battery > 0;
   const bikeBattery = hasVoltage ? voltageToPercent(telemetry.battery) : null;
@@ -36,6 +38,24 @@ export function ModuleStatusCard() {
           label={connected ? 'Conectado' : connecting ? 'Conectando' : 'Desconectado'}
           tone={connected ? 'success' : connecting ? 'warning' : 'neutral'}
         />
+        {connected && syncStatus !== 'idle' ? (
+          <Badge
+            label={
+              syncStatus === 'syncing'
+                ? 'Sincronizando'
+                : syncStatus === 'error'
+                  ? 'Erro de sync'
+                  : 'Sincronizado'
+            }
+            tone={
+              syncStatus === 'error'
+                ? 'danger'
+                : syncStatus === 'syncing'
+                  ? 'warning'
+                  : 'success'
+            }
+          />
+        ) : null}
       </View>
       <View style={styles.rule} />
       <View style={styles.grid}>

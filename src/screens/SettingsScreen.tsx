@@ -6,6 +6,7 @@ import {
   APP_VERSION_LABEL,
   SettingRow,
 } from '../features/account';
+import { useAlertsStore } from '../store/useAlertsStore';
 import { useAuthStore, type AppPreferences } from '../store/useAuthStore';
 import { useDeviceStore } from '../store/useDeviceStore';
 import { useGarageStore } from '../store/useGarageStore';
@@ -14,6 +15,7 @@ import { useHistoryStore } from '../store/useHistoryStore';
 import { useMapsStore } from '../store/useMapsStore';
 import { useSecurityStore } from '../store/useSecurityStore';
 import { useSettingsStore } from '../store/useSettingsStore';
+import { useSyncStatusStore } from '../store/useSyncStatusStore';
 import { colors, typography } from '../theme';
 
 export function SettingsScreen() {
@@ -101,6 +103,8 @@ export function SettingsScreen() {
               records: [],
               odometers: {},
             });
+            useAlertsStore.getState().setActive(null);
+            useSyncStatusStore.getState().reset();
             resetAccountData();
           },
         },
