@@ -1,5 +1,5 @@
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -20,6 +20,12 @@ import {
   formatMapValue,
   type QuickFunctionType,
 } from '../features/maps/mapMath';
+import {
+  restoreMapSnapshot,
+  sendMapTune,
+  type MapSendSession,
+  type MapSendState,
+} from '../features/maps/mapSend';
 import { bleService } from '../services/ble';
 import { useDeviceStore } from '../store/useDeviceStore';
 import { useHistoryStore } from '../store/useHistoryStore';
@@ -31,11 +37,7 @@ import { PinEntryModal } from './PasswordModal';
 import { ValueSliderModal } from './SliderModal';
 import { screenStyles } from './styles';
 
-interface SendState {
-  status: 'idle' | 'sending' | 'success' | 'error';
-  progress: number;
-  message?: string;
-}
+type SendState = MapSendState;
 
 const FUNCTION_LABEL: Record<QuickFunctionType, string> = {
   rpmLimit: 'RPM máximo',
@@ -90,6 +92,11 @@ export function MapsScreen() {
     status: 'idle',
     progress: 0,
   });
+  const sessionRef = useRef<MapSendSession>({});
+  const [restoreTarget, setRestoreTarget] = useState<{
+    moduleIndex: number;
+    snapshot: number[];
+  } | null>(null);
 
   const selectedMap = useMemo(
     () => maps.find(map => map.id === selectedMapId) ?? null,
@@ -311,89 +318,69 @@ export function MapsScreen() {
       return;
     }
 
-    const flat = map.values.flat().map(value => Math.round(value));
-    const baseline = originalMap
-      ? originalMap.values.flat().map(value => Math.round(value))
-      : flat;
+    const values = map.values.flat();
+    const baseline = originalMap ? originalMap.values.flat() : values;
 
-    // Lê segmentos de 30 células e corta no total da grade do app: o último
-    // segmento pode trazer células extras de outro bloco do módulo.
-    const readAllSegments = async (): Promise<number[]> => {
-      const cells: number[] = [];
-      for (let segment = 1; segment <= 8 && cells.length < flat.length; segment += 1) {
-        const read = await bleService.readMap('injection', segment);
-        if (!read) {
-          break;
-        }
-        cells.push(...read.dataRpm);
-      }
-      return cells.slice(0, flat.length);
-    };
+    setRestoreTarget(null);
+    const result = await sendMapTune({
+      port: bleService,
+      moduleIndex,
+      values,
+      baseline,
+      getActiveMapIndex: () => telemetry.mapIndex,
+      session: sessionRef.current,
+      onProgress: setSendState,
+      onSessionChange: next => {
+        sessionRef.current = next;
+      },
+    });
 
-    try {
-      setSendState({
-        status: 'sending',
-        progress: 0.15,
-        message: 'Lendo mapa atual do módulo...',
-      });
-      const current = await readAllSegments();
-      if (current.length !== flat.length) {
-        throw new Error(
-          `Tamanho incompatível: app ${flat.length} células, módulo ${current.length}. Nada foi gravado.`,
-        );
-      }
+    setRestoreTarget(
+      result.snapshot ? { moduleIndex, snapshot: result.snapshot } : null,
+    );
+    addEntry({
+      type: 'map',
+      title:
+        result.status === 'success'
+          ? 'Acerto enviado ao módulo'
+          : 'Falha ao enviar acerto ao módulo',
+      description: `${map.name} · ${result.message}`,
+    });
+  };
 
-      // O app edita percentuais sobre o mapa Original; o módulo guarda bytes
-      // brutos. Aplica só o delta sobre o que já está gravado no módulo.
-      const target = current.map((value, index) =>
-        Math.max(0, Math.min(155, value + (flat[index] - baseline[index]))),
-      );
-
-      setSendState({
-        status: 'sending',
-        progress: 0.55,
-        message: 'Gravando acerto no módulo...',
-      });
-      const ok = await bleService.writeMap('injection', moduleIndex, target);
-      if (!ok) {
-        throw new Error('O módulo recusou a gravação do mapa.');
-      }
-
-      setSendState({
-        status: 'sending',
-        progress: 0.85,
-        message: 'Relendo para conferir...',
-      });
-      const verify = await readAllSegments();
-      const targetActive = telemetry.mapIndex === moduleIndex;
-      const matches =
-        targetActive &&
-        verify.length === target.length &&
-        verify.every((value, index) => value === target[index]);
-      setSendState({
-        status: 'success',
-        progress: 1,
-        message: matches
-          ? 'Acerto gravado e confirmado no módulo.'
-          : targetActive
-            ? 'Acerto gravado, mas a releitura não confere célula a célula.'
-            : 'Acerto gravado. Ative este mapa no módulo para confirmar a releitura.',
-      });
-      addEntry({
-        type: 'map',
-        title: 'Acerto enviado ao módulo',
-        description: `${map.name} · ${matches ? 'confirmado' : 'sem confirmação'} na releitura`,
-      });
-    } catch (cause) {
-      setSendState({
-        status: 'error',
-        progress: 0,
-        message:
-          cause instanceof Error
-            ? cause.message
-            : 'Falha ao enviar o acerto ao módulo.',
-      });
+  const confirmRestore = () => {
+    if (!restoreTarget) {
+      return;
     }
+    const target = restoreTarget;
+    Alert.alert(
+      'Restaurar snapshot',
+      'O módulo voltará ao valor lido antes do último envio. Confirmar?',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Restaurar',
+          style: 'destructive',
+          onPress: () => {
+            void restoreMapSnapshot({
+              port: bleService,
+              moduleIndex: target.moduleIndex,
+              snapshot: target.snapshot,
+              getActiveMapIndex: () => telemetry.mapIndex,
+              session: sessionRef.current,
+              onProgress: setSendState,
+              onSessionChange: next => {
+                sessionRef.current = next;
+              },
+            }).then(result => {
+              if (result.status === 'success') {
+                setRestoreTarget(null);
+              }
+            });
+          },
+        },
+      ],
+    );
   };
 
   const confirmSend = () => {
@@ -806,6 +793,14 @@ export function MapsScreen() {
                 {sendState.message}
               </Text>
             </View>
+          ) : null}
+
+          {sendState.status === 'error' && restoreTarget ? (
+            <Button
+              label="Restaurar snapshot anterior"
+              variant="secondary"
+              onPress={confirmRestore}
+            />
           ) : null}
         </Card>
       ) : null}
