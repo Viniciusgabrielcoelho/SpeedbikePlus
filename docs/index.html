@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SpeedbikePlus — Telemetria e Controle do Módulo Speedbike</title>
+  <meta name="description" content="App Android para controle BLE do módulo de injeção eletrônica Speedbike: telemetria ao vivo, mapas, Two Step, cockpit com mapa real e segurança local.">
+  <style>
+    :root {
+      --bg: #0b0c0f;
+      --surface: #15171d;
+      --surface-2: #1d2028;
+      --border: #2b2f3a;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --red: #e63946;
+      --red-soft: rgba(230, 57, 70, .14);
+      --amber: #f59e0b;
+      --green: #22c55e;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap { max-width: 1100px; margin: 0 auto; padding: 0 24px; }
+    header {
+      border-bottom: 1px solid var(--border);
+      background: rgba(11,12,15,.85);
+      backdrop-filter: blur(12px);
+      position: sticky; top: 0; z-index: 10;
+    }
+    .nav { display: flex; align-items: center; justify-content: space-between; height: 66px; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; letter-spacing: .04em; font-size: 18px; }
+    .brand span { color: var(--red); }
+    .nav a { color: var(--muted); text-decoration: none; font-size: 14px; font-weight: 600; }
+    .nav a:hover { color: var(--text); }
+    .nav-links { display: flex; gap: 24px; align-items: center; }
+
+    .hero { padding: 84px 0 64px; position: relative; overflow: hidden; }
+    .hero::before {
+      content: ""; position: absolute; top: -180px; left: -120px;
+      width: 520px; height: 520px; border-radius: 50%;
+      background: radial-gradient(circle, rgba(230,57,70,.18), transparent 68%);
+      pointer-events: none;
+    }
+    .kicker { color: var(--red); font-size: 12px; font-weight: 800; letter-spacing: .22em; text-transform: uppercase; }
+    h1 { font-size: clamp(38px, 6vw, 64px); line-height: 1.08; font-weight: 900; letter-spacing: -.03em; margin: 18px 0 20px; }
+    h1 em { font-style: normal; color: var(--red); }
+    .lead { color: var(--muted); font-size: 18px; max-width: 620px; }
+    .cta { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 36px; align-items: center; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 10px;
+      padding: 14px 24px; border-radius: 12px; font-weight: 800; font-size: 15px;
+      text-decoration: none; transition: transform .15s ease, opacity .15s ease;
+    }
+    .btn:hover { transform: translateY(-2px); }
+    .btn-primary { background: var(--red); color: #fff; box-shadow: 0 8px 30px rgba(230,57,70,.28); }
+    .btn-ghost { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }
+    .meta { color: var(--muted); font-size: 13px; }
+
+    .badges { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 40px; }
+    .badge {
+      background: var(--surface); border: 1px solid var(--border);
+      padding: 7px 13px; border-radius: 999px; font-size: 12px; font-weight: 700; color: var(--muted);
+    }
+    .badge strong { color: var(--green); }
+
+    section { padding: 64px 0; border-top: 1px solid var(--border); }
+    h2 { font-size: 28px; font-weight: 900; letter-spacing: -.02em; margin-bottom: 8px; }
+    .sub { color: var(--muted); margin-bottom: 32px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 18px; }
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 16px; padding: 24px; transition: border-color .2s ease;
+    }
+    .card:hover { border-color: var(--red); }
+    .icon {
+      width: 42px; height: 42px; border-radius: 10px; background: var(--red-soft);
+      color: var(--red); display: grid; place-items: center; font-size: 20px; margin-bottom: 16px;
+    }
+    .card h3 { font-size: 17px; margin-bottom: 8px; font-weight: 800; }
+    .card p { color: var(--muted); font-size: 14px; }
+
+    .download-box {
+      background: linear-gradient(135deg, var(--surface), #1a1114);
+      border: 1px solid var(--border); border-radius: 20px; padding: 36px;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 24px;
+    }
+    .download-box h3 { font-size: 22px; margin-bottom: 6px; }
+    .download-box p { color: var(--muted); font-size: 14px; }
+    .sha { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--muted); word-break: break-all; }
+
+    footer { border-top: 1px solid var(--border); padding: 32px 0; color: var(--muted); font-size: 13px; }
+    .footer-row { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+    footer a { color: var(--text); text-decoration: none; }
+    footer a:hover { color: var(--red); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap nav">
+      <div class="brand">SPEEDBIKE<span>+</span></div>
+      <div class="nav-links">
+        <a href="#recursos">Recursos</a>
+        <a href="#download">Download</a>
+        <a href="https://github.com/Viniciusgabrielcoelho/SpeedbikePlus">GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div class="hero">
+      <div class="kicker">Controle BLE · Módulo Speedbike</div>
+      <h1>Sua moto, <em>em tempo real</em>.</h1>
+      <p class="lead">Telemetria ao vivo, mapas de injeção, Two Step, cockpit com mapa e segurança local — tudo no celular, conectado direto ao módulo via Bluetooth.</p>
+      <div class="cta">
+        <a class="btn btn-primary" href="https://github.com/Viniciusgabrielcoelho/SpeedbikePlus/releases/latest/download/SpeedbikePlus-v1.0.apk">⬇ Baixar APK v1.0</a>
+        <a class="btn btn-ghost" href="https://github.com/Viniciusgabrielcoelho/SpeedbikePlus">Ver código no GitHub</a>
+      </div>
+      <div class="badges">
+        <span class="badge">Android · React Native + TypeScript</span>
+        <span class="badge">59/59 <strong>testes passando</strong></span>
+        <span class="badge">62.15 MB · APK v1.0</span>
+        <span class="badge">Protocolo TF documentado</span>
+      </div>
+    </div>
+
+    <section id="recursos">
+      <h2>Recursos</h2>
+      <p class="sub">Construído sobre o protocolo capturado do módulo real.</p>
+      <div class="grid">
+        <div class="card"><div class="icon">📊</div><h3>Telemetria ao vivo</h3><p>RPM, temperatura, tensão, TPS, sonda lambda, injeção e correção — com alertas de histerese e banner de perigo.</p></div>
+        <div class="card"><div class="icon">🗺️</div><h3>Mapas e rotas</h3><p>Grade de mapas de injeção, mapas privados protegidos por PIN, cockpit com MapLibre e rota Nominatim/OSRM.</p></div>
+        <div class="card"><div class="icon">🔥</div><h3>Two Step e Pops</h3><p>Controle de corte de giro, ignição, combustível e intervalo de tiro, com botão de emergência e aviso de conflito.</p></div>
+        <div class="card"><div class="icon">🔒</div><h3>Segurança local</h3><p>Senha do módulo no AndroidKeyStore (AES/GCM), PIN com PBKDF2WithHmacSHA256, salt único e lockout progressivo.</p></div>
+        <div class="card"><div class="icon">📡</div><h3>BLE confiável</h3><p>Fila FIFO, MTU real, ACK/NACK, timeout por requisição e sessões isoladas por geração/dispositivo.</p></div>
+        <div class="card"><div class="icon">📹</div><h3>Cockpit e gravação</h3><p>Visão vertical para uso na moto, mídia, relógio e gravação de telemetria em CSV para compartilhar.</p></div>
+      </div>
+    </section>
+
+    <section id="download">
+      <h2>Download</h2>
+      <p class="sub">Distribuição manual do APK assinado. Sem Google Play.</p>
+      <div class="download-box">
+        <div>
+          <h3>SpeedbikePlus-v1.0.apk</h3>
+          <p>62.150.403 bytes · assinado com certificado Android Debug</p>
+          <p class="sha">SHA-256: 888D6B43BE0F9B3B48EAEBA0CDC74471174CC1C938EBD3FAE63E0B5D82D4B6D8</p>
+        </div>
+        <a class="btn btn-primary" href="https://github.com/Viniciusgabrielcoelho/SpeedbikePlus/releases/latest/download/SpeedbikePlus-v1.0.apk">⬇ Baixar APK</a>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap footer-row">
+      <span>Speedbike+ · Telemetria e controle do módulo Speedbike</span>
+      <span><a href="https://github.com/Viniciusgabrielcoelho/SpeedbikePlus">Repositório</a> · <a href="https://github.com/Viniciusgabrielcoelho/SpeedbikePlus/releases">Releases</a></span>
+    </div>
+  </footer>
+</body>
+</html>
