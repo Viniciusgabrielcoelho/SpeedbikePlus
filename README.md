@@ -1,5 +1,14 @@
 # Speedbike+
 
+[![License: MIT](https://img.shields.io/badge/license-MIT-00c853?style=flat-square)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/Viniciusgabrielcoelho/SpeedbikePlus?style=flat-square)](https://github.com/Viniciusgabrielcoelho/SpeedbikePlus/releases)
+[![Downloads](https://img.shields.io/github/downloads/Viniciusgabrielcoelho/SpeedbikePlus/total?style=flat-square)](https://github.com/Viniciusgabrielcoelho/SpeedbikePlus/releases)
+[![Stars](https://img.shields.io/github/stars/Viniciusgabrielcoelho/SpeedbikePlus?style=flat-square)](https://github.com/Viniciusgabrielcoelho/SpeedbikePlus/stargazers)
+[![Tests](https://img.shields.io/badge/tests-59%2F59%20passing-brightgreen?style=flat-square)](#testes-lint-e-tipos)
+[![Platform](https://img.shields.io/badge/platform-Android%20%7C%20iOS-blue?style=flat-square)](#como-rodar)
+
+> 📱 **Baixe o APK mais recente:** [Releases → SpeedbikePlus-v1.0.apk](https://github.com/Viniciusgabrielcoelho/SpeedbikePlus/releases/latest)
+
 App React Native (TypeScript) para controlar o módulo de injeção eletrônica
 Speedbike por BLE: telemetria ao vivo, Two Step, mapas, cockpit com mapa real e
 configurações salvas no aparelho.
