@@ -21,11 +21,14 @@ import {
   formatMapLabel,
 } from '../features/cockpit';
 import type { CockpitMediaState } from '../features/cockpit/types';
-import { useBleSession } from '../features/dashboard';
+import { probeToLambda } from '../features/dashboard/afr';
+import { useBleSession, voltageToPercent } from '../features/dashboard';
+import { CockpitNative } from '../services/native/CockpitNative';
 import { useAlertsStore } from '../store/useAlertsStore';
 import { useSettingsStore } from '../store/useSettingsStore';
+import { cockpitColors } from '../features/cockpit/palette';
 import { useTelemetryRecorder } from '../features/cockpit/useTelemetryRecorder';
-import { spacing, cockpitColors } from '../theme';
+import { spacing } from '../theme';
 
 const EMPTY_MEDIA: CockpitMediaState = {
   title: 'Sem mídia ativa',
@@ -69,11 +72,6 @@ export function CockpitScreen() {
     };
   }, []);
 
-  useEffect(() => {
-    void CockpitNative.lockPortrait();
-    return () => void CockpitNative.unlockOrientation();
-  }, []);
-
   const refreshMedia = useCallback(async () => {
     try {
       const granted = await CockpitNative.isNotificationAccessGranted();
@@ -115,7 +113,7 @@ export function CockpitScreen() {
   const batteryPercent = useMemo(
     () =>
       connected && telemetry.battery > 0
-        ? Math.round((telemetry.battery - 10.5) / (12.0 - 10.5) * 100)
+        ? voltageToPercent(telemetry.battery)
         : null,
     [connected, telemetry.battery],
   );
@@ -123,7 +121,7 @@ export function CockpitScreen() {
   const lambdaValue = useMemo(
     () =>
       connected && telemetry.probe !== undefined
-        ? formatMapLabel(telemetry.probe)
+        ? probeToLambda(telemetry.probe)
         : undefined,
     [connected, telemetry.probe],
   );
@@ -149,7 +147,7 @@ export function CockpitScreen() {
   return (
     <SafeAreaView style={styles.root} edges={['top', 'bottom', 'left', 'right']}>
       <View style={styles.container}>
-        <View style={styles.background}>
+        <View pointerEvents="none" style={styles.background}>
           <View style={styles.bgUpper} />
           <View style={styles.bgLower} />
           <View style={styles.bgRedHalo} />
@@ -180,50 +178,50 @@ export function CockpitScreen() {
             />
             <Text style={styles.alertText}>{activeAlert.message}</Text>
           </View>
-        : null}
+        ) : null}
 
-      <CockpitTopBar
-        time={formatClock()}
-        connected={connected}
-        connecting={connecting}
-        batteryPercent={batteryPercent} />
+        <CockpitTopBar
+          time={time}
+          connected={connected}
+          connecting={connecting}
+          batteryPercent={batteryPercent}
+        />
 
-      <ScrollView
-        contentContainerStyle={styles.content}
-        showsVerticalScrollIndicator={false}>
-        <CockpitMapCard />
-        <RpmDial
-          size={Math.round(Math.max(200, Math.min(252, width - 88)))}
-          connected={connected}
-          rpm={telemetry.rpm}
-          maxRpm={settings.rpmMax}
-          shiftRpm={settings.gearShiftRpm}
-          tps={telemetry.tps}
-          injection={telemetry.injection}
-          lambdaValue={lambdaValue} />
-        <VehicleStatusCard
-          connected={connected}
-          voltage={telemetry.battery}
-          temperature={telemetry.temperature} />
-        <CockpitBottomBar
-          {...mediaProps}
-          stacked />
-        <Pressable
-          accessibilityRole="button"
-          disabled={!recorder.recording && !connected}
-          onPress={
-            recorder.recording
-              ? () => void recorder.stopAndShare()
-              : recorder.start
+        <ScrollView
+          contentContainerStyle={styles.content}
+          showsVerticalScrollIndicator={false}>
+          <CockpitMapCard />
+          <RpmDial
+            size={dialSize}
+            connected={connected}
+            rpm={telemetry.rpm}
+            maxRpm={settings.rpmMax}
+            shiftRpm={settings.gearShiftRpm}
+            tps={telemetry.tps}
+            lambdaValue={lambdaValue}
+            injection={telemetry.injection}
+            mapLabel={formatMapLabel(telemetry.mapIndex)}
+          />
+          <VehicleStatusCard
+            connected={connected}
+            voltage={telemetry.battery}
+            temperature={telemetry.temperature}
+          />
+          <CockpitBottomBar {...mediaProps} stacked />
+          <Pressable
+            accessibilityRole="button"
+            disabled={!recorder.recording && !connected}
+            onPress={
+              recorder.recording
+                ? () => void recorder.stopAndShare()
+                : recorder.start
             }
-          style={({
-            pressed,
-          }) => [
-            styles.recordButton,
-            recorder.recording && styles.recordButtonActive,
-            !recorder.recording && !connected && styles.recordButtonDisabled,
-            pressed && styles.recordButtonPressed,
-          ]}>
+            style={({ pressed }) => [
+              styles.recordButton,
+              recorder.recording && styles.recordButtonActive,
+              !recorder.recording && !connected && styles.recordButtonDisabled,
+              pressed && styles.recordButtonPressed,
+            ]}>
             <Ionicons
               name={recorder.recording ? 'stop-circle' : 'recording-outline'}
               size={15}
@@ -250,9 +248,9 @@ const styles = StyleSheet.create({
   },
   container: {
     flex: 1,
-    paddingHorizontal: 16,
-    paddingVertical: 16,
-    gap: 12,
+    paddingHorizontal: spacing.sm + 2,
+    paddingVertical: spacing.sm + 2,
+    gap: spacing.sm + 2,
   },
   background: {
     position: 'absolute',
@@ -303,8 +301,8 @@ const styles = StyleSheet.create({
   bgHairline: {
     position: 'absolute',
     top: '45%',
-    left: 16,
-    right: 16,
+    left: spacing.sm,
+    right: spacing.sm,
     height: 1,
     backgroundColor: cockpitColors.red,
     opacity: 0.16,
@@ -319,19 +317,18 @@ const styles = StyleSheet.create({
     opacity: 0.65,
   },
   content: {
-    gap: 12,
-    paddingBottom: 24,
+    gap: spacing.sm + 2,
+    paddingBottom: spacing.lg,
   },
   alertBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
     borderRadius: 12,
     backgroundColor: cockpitColors.surface,
     borderWidth: 1,
-    borderColor: cockpitColors.borderStrong,
   },
   alertText: {
     flex: 1,
@@ -343,9 +340,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
-    minHeight: 44,
-    paddingHorizontal: 16,
+    gap: spacing.sm,
+    minHeight: 40,
+    paddingHorizontal: spacing.md,
     borderRadius: 12,
     backgroundColor: cockpitColors.surface,
     borderWidth: 1,
@@ -366,4 +363,4 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: cockpitColors.textSoft,
   },
-);
+});

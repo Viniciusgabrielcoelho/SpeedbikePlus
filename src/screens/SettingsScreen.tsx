@@ -1,6 +1,6 @@
 import React from 'react';
-import { Alert, Linking, StyleSheet, Switch, Text, TouchableWithoutFeedback } from 'react-native';
-import { Badge, Button, Card, Screen } from '../components';
+import { Alert, Linking, StyleSheet, Switch, Text } from 'react-native';
+import { Button, Card, Screen } from '../components';
 import {
   AccountHeader,
   APP_VERSION_LABEL,
@@ -63,14 +63,11 @@ export function SettingsScreen() {
       trackColor={{ false: colors.border, true: colors.primaryMuted }}
       thumbColor={preferences[key] ? colors.primary : colors.muted}
       ios_backgroundColor={colors.border}
-    };
-  };
+    />
+  );
 
   const openSystemSettings = () => {
-    Alert.alert(
-      'Abrir ajustes',
-      'Abra os ajustes do aparelho para configurar permissões e redes.',
-    ).catch(() => {
+    Linking.openSettings().catch(() => {
       Alert.alert(
         'Não foi possível abrir',
         'Abra os ajustes do aparelho manualmente.',
@@ -79,14 +76,10 @@ export function SettingsScreen() {
   };
 
   const explainPermission = (title: string, message: string) => {
-    Alert.alert(
-      title,
-      message,
-      [
-        { text: 'Agora não', style: 'cancel' },
-        { text: 'Abrir ajustes', onPress: openSystemSettings },
-      ],
-    );
+    Alert.alert(title, message, [
+      { text: 'Agora não', style: 'cancel' },
+      { text: 'Abrir ajustes', onPress: openSystemSettings },
+    ]);
   };
 
   const confirmClearData = () => {
@@ -112,7 +105,7 @@ export function SettingsScreen() {
             });
             useAlertsStore.getState().setActive(null);
             useSyncStatusStore.getState().reset();
-            useAuthStore.setAccountData(null);
+            resetAccountData();
           },
         },
       ],
@@ -131,7 +124,7 @@ export function SettingsScreen() {
   };
 
   return (
-    <Screen>
+    <Screen scroll>
       <AccountHeader
         title="Ajustes do app"
         subtitle="Preferências deste dispositivo, não do módulo."
@@ -147,7 +140,7 @@ export function SettingsScreen() {
             right={renderSwitch(toggle.key)}
             last={index === toggles.length - 1}
           />
-        )}
+        ))}
       </Card>
 
       <Card title="Permissões" subtitle="Atalhos para os ajustes do sistema.">
@@ -165,13 +158,14 @@ export function SettingsScreen() {
         <SettingRow
           icon="bluetooth"
           title="Bluetooth"
-          description="Necessário para falar com o módulo da moto"
+          description="Necessário para falar com o módulo"
           onPress={() =>
             explainPermission(
               'Permissão de Bluetooth',
               'O Bluetooth é necessário para conectar ao módulo de injeção da sua moto. Autorize também a busca por dispositivos próximos.',
             )
           }
+          last
         />
       </Card>
 
@@ -191,14 +185,16 @@ export function SettingsScreen() {
         />
       </Card>
 
-      <Card title="Dados do app" subtitle="Tudo fica armazenado neste aparelho.">
+      <Card
+        title="Dados do app"
+        subtitle="Tudo fica armazenado neste aparelho.">
         <SettingRow
           icon="database-remove-outline"
           title="Limpar dados do app"
           description="Mapas, histórico, PIN, preferências e conta local"
           tone="danger"
-          last
           onPress={confirmClearData}
+          last
         />
       </Card>
 
@@ -207,16 +203,16 @@ export function SettingsScreen() {
       <Text style={styles.version}>Speedbike+ · {APP_VERSION_LABEL}</Text>
     </Screen>
   );
+}
 
-  const styles = StyleSheet.create({
-    value: {
-      ...typography.caption,
-      color: colors.primary,
-      fontWeight: '700',
-    },
-    version: {
-      ...typography.caption,
-      textAlign: 'center',
-      marginTop: 32,
-    },
-  };
+const styles = StyleSheet.create({
+  value: {
+    ...typography.caption,
+    color: colors.primary,
+    fontWeight: '700',
+  },
+  version: {
+    ...typography.caption,
+    textAlign: 'center',
+  },
+});
