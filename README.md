@@ -69,7 +69,7 @@ npm run ios
 ### Testes, lint e tipos
 
 ```bash
-npm test             # jest (protocolo, sync e recuperação Two Step)
+npm test             # 10 suites / 59 testes: protocolo, BLE real, emergência, segurança, sync, alertas, mapas
 npx eslint src App.tsx
 npx tsc --noEmit
 ```
@@ -175,6 +175,10 @@ danificar o motor; valide sempre em ambiente controlado.
 
 ## Limitações conhecidas
 
+- **Escritas no módulo real não validadas em bancada**: a leitura e o protocolo
+  `TF` estão documentados em [`docs/PROTOCOL.md`](docs/PROTOCOL.md); as
+  escritas de mapa/configuração foram reconstruídas do app oficial e ainda
+  exigem validação em ambiente controlado antes do uso na moto.
 - **Sensores do módulo**: `TFAD` traz RPM, TPS, tensão do TPS, sonda lambda,
   temperatura do motor, tensão, injeção, correção de injeção, shiftlight e mapa
   ativo. Não traz velocidade, marcha, ODO, MAP, IAT, combustível nem autonomia;
@@ -183,14 +187,21 @@ danificar o motor; valide sempre em ambiente controlado.
 - **Mapas**: a grade do app usa valores percentuais sintéticos enquanto não há
   importação do mapa real do módulo. O envio grava só o delta sobre o mapa lido
   do módulo e confere a releitura quando o mapa de destino está ativo.
-- **Atualização de firmware e manutenção do módulo**: os fluxos de OTA, reset e
-  apagar dados ainda são demonstrações locais, sem gravação no módulo.
+- **Atualização de firmware e manutenção do módulo**: o canal OTA (`0x2b12`)
+  foi identificado, mas os fluxos de gravação de firmware, reset e apagar dados
+  ainda são demonstrações locais, sem gravação no módulo.
+- **Permissões**: o Painel consulta o status real no sistema via
+  `PermissionsAndroid.check` (Bluetooth/Localização) e atualiza ao voltar para
+  o primeiro plano; o pedido ativo ainda é feito abrindo os ajustes do sistema,
+  não por um fluxo de `requestPermissions` dedicado.
 - **BLE em segundo plano**: sem serviço foreground; a telemetria exige o app em
   primeiro plano.
 - **Segurança local**: sem backend. A senha do módulo fica criptografada no
   AndroidKeyStore (`AES/GCM/NoPadding`, com migração automática de valores
   antigos do AsyncStorage) e o PIN usa `PBKDF2WithHmacSHA256` com salt único e
   lockout progressivo (o hash FNV-1a legado é migrado automaticamente no uso).
+  A conta local usa hash FNV-1a apenas para validação de e-mail/senha de
+  entrada, não para o PIN nem para a senha do módulo.
 - **Mapas, rotas e privacidade**: o Cockpit usa MapLibre + OpenFreeMap
   (`© OpenStreetMap · OpenFreeMap`), sem chave de API. Ao traçar rota, o destino
   e a posição do GPS são enviados aos serviços públicos Nominatim e OSRM; evite

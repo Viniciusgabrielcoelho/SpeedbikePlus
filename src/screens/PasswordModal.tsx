@@ -401,8 +401,9 @@ export function PasswordModal() {
           color={colors.muted}
         />
         <Text style={[screenStyles.note, styles.footerText]}>
-          A senha é guardada como hash local simples (FNV-1a) nesta fase. Ela
-          não substitui o armazenamento seguro do sistema.
+          O PIN usa PBKDF2WithHmacSHA256 com salt único e a senha do módulo fica
+          no AndroidKeyStore (AES/GCM). Hashes FNV-1a antigos são migrados
+          automaticamente no primeiro uso.
         </Text>
       </View>
 
