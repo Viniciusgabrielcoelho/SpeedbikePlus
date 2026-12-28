@@ -31,14 +31,12 @@ function WarningBox({ children, tone = 'warning' }: WarningBoxProps) {
           backgroundColor:
             tone === 'danger' ? colors.dangerMuted : colors.warningMuted,
         },
-      ]}>
+      }>
       <MaterialCommunityIcons name="alert-outline" size={18} color={color} />
       <Text style={[styles.warningText, { color }]}>{children}</Text>
     </View>
   );
-}
 
-/** Cabeçalho de seção com índice de instrumento e filete até a borda. */
 function SectionLabel({ index, title }: { index: string; title: string }) {
   return (
     <View style={styles.sectionHeader}>
@@ -47,9 +45,7 @@ function SectionLabel({ index, title }: { index: string; title: string }) {
       <View style={styles.sectionRule} />
     </View>
   );
-}
 
-/** Nota técnica com marcador lateral, para não virar um bloco de texto. */
 function Note({ children }: { children: ReactNode }) {
   return (
     <View style={styles.noteRow}>
@@ -57,7 +53,6 @@ function Note({ children }: { children: ReactNode }) {
       <Text style={styles.note}>{children}</Text>
     </View>
   );
-}
 
 export function ConfigScreen() {
   const settings = useSettingsStore(state => state.settings);
@@ -66,12 +61,8 @@ export function ConfigScreen() {
   const rpmMaxEnabled = useSettingsStore(state => state.rpmMaxEnabled);
   const setRpmMaxEnabled = useSettingsStore(state => state.setRpmMaxEnabled);
   const setTwoStepEnabled = useSettingsStore(state => state.setTwoStepEnabled);
-  const gearShiftAlertEnabled = useSettingsStore(
-    state => state.gearShiftAlertEnabled,
-  );
-  const setGearShiftAlertEnabled = useSettingsStore(
-    state => state.setGearShiftAlertEnabled,
-  );
+  const gearShiftAlertEnabled = useSettingsStore(state => state.gearShiftAlertEnabled);
+  const setGearShiftAlertEnabled = useSettingsStore(state => state.gearShiftAlertEnabled);
   const resetSettings = useSettingsStore(state => state.resetSettings);
   const popsEnabled = useSettingsStore(state => state.popsEnabled);
   const setPopsEnabled = useSettingsStore(state => state.setPopsEnabled);
@@ -79,9 +70,7 @@ export function ConfigScreen() {
   const setTwoStepExtras = useSettingsStore(state => state.setTwoStepExtras);
 
   const conflict = rpmMaxEnabled && settings.twoStep.enabled;
-  const [emergencyStatus, setEmergencyStatus] = useState<
-    'idle' | 'sending' | 'ok' | 'error'
-  >('idle');
+  const [emergencyStatus, setEmergencyStatus] = useState<'idle' | 'sending' | 'ok' | 'error'>('idle');
 
   const handleEmergencyTwoStepOff = async () => {
     setEmergencyStatus('sending');
@@ -102,14 +91,14 @@ export function ConfigScreen() {
   };
 
   return (
-    <Screen scroll>
+    <Screen>
       <View style={styles.pageHeader}>
         <Text style={styles.overline}>Módulo SpeedBike+</Text>
-        <Text style={screenStyles.title}>Configurações</Text>
+        <Text style={styles.title}>Configurações</Text>
         <View style={styles.headerRule}>
           <View style={styles.headerRuleAccent} />
         </View>
-        <Text style={screenStyles.subtitle}>
+        <Text style={styles.subtitle}>
           Ajustes do módulo SpeedBike+ salvos no aplicativo.
         </Text>
       </View>
@@ -123,8 +112,7 @@ export function ConfigScreen() {
           label="Rpm máximo ativado"
           description="Limita a rotação do motor à faixa configurada."
           value={rpmMaxEnabled}
-          onValueChange={setRpmMaxEnabled}
-        />
+          onValueChange={setRpmMaxEnabled} />
         <View style={styles.controlBlock}>
           <RpmSlider
             label="Faixa de rotação máxima"
@@ -133,12 +121,11 @@ export function ConfigScreen() {
             max={16000}
             step={500}
             disabled={!rpmMaxEnabled}
-            onValueChange={handleRpmMaxChange}
-          />
+            onValueChange={handleRpmMaxChange} />
         </View>
         <Note>
           Selecione a faixa de rotação máxima que sua moto vai chegar.
-          Recomendamos que, para motos originais, você mantenha o limite próximo
+          Recomenda-se que, para motos originais, você mantenha o limite próximo
           ao corte de fábrica (entre 11.000 e 13.000 RPM) para preservar a vida
           útil do motor. Para motores preparados, ajuste conforme a curva do
           projeto.
@@ -151,8 +138,7 @@ export function ConfigScreen() {
           description="Corte de giro para largada."
           value={settings.twoStep.enabled}
           warning={conflict}
-          onValueChange={setTwoStepEnabled}
-        />
+          onValueChange={setTwoStepEnabled} />
         <View style={styles.controlBlock}>
           <RpmSlider
             label="Faixa de RPM do Two Step"
@@ -164,16 +150,13 @@ export function ConfigScreen() {
             helper={`Faixa limitada pelo RPM máximo (${formatRpm(
               settings.rpmMax,
             )} RPM).`}
-            onValueChange={value => updateTwoStep({ rpm: value })}
-          />
-        </View>
-
+        />
         <View style={styles.groupHeader}>
           <Text style={styles.groupLabel}>Cortes</Text>
           <View style={styles.groupRule} />
         </View>
         <View style={styles.controlGroup}>
-          <SliderRow
+          <SettingSwitch
             label="Corte de ignição"
             value={twoStepExtras.ignitionCut}
             min={0}
@@ -181,9 +164,9 @@ export function ConfigScreen() {
             step={0.1}
             precision={1}
             disabled={!settings.twoStep.enabled}
-            onValueChange={value => setTwoStepExtras({ ignitionCut: value })}
+            onValueChange={value => setTwoStepExtras({ ignitionCut: value }) }
           />
-          <SliderRow
+          <SettingSwitch
             label="Corte de combustível"
             value={twoStepExtras.fuelCut}
             min={0}
@@ -191,9 +174,9 @@ export function ConfigScreen() {
             step={0.1}
             precision={1}
             disabled={!settings.twoStep.enabled}
-            onValueChange={value => setTwoStepExtras({ fuelCut: value })}
+            onValueChange={value => setTwoStepExtras({ fuelCut: value }) }
           />
-          <SliderRow
+          <SettingSwitch
             label="Intervalo de tiro"
             value={twoStepExtras.shotInterval}
             min={0}
@@ -201,7 +184,7 @@ export function ConfigScreen() {
             step={0.1}
             precision={1}
             disabled={!settings.twoStep.enabled}
-            onValueChange={value => setTwoStepExtras({ shotInterval: value })}
+            onValueChange={value => setTwoStepExtras({ shotInterval: value }) }
           />
         </View>
 
@@ -233,9 +216,7 @@ export function ConfigScreen() {
           }
           variant="danger"
           disabled={emergencyStatus === 'sending'}
-          onPress={() => void handleEmergencyTwoStepOff()}
-        />
-
+          onPress={() => void handleEmergencyTwoStepOff()} />
         <WarningBox>
           O Two Step não pode ser usado em conjunto com a função de Rpm.
         </WarningBox>
@@ -246,14 +227,14 @@ export function ConfigScreen() {
             ativar essa função as demais funções serão desativadas.
           </Note>
           <Note>
-            Recomendamos que você utilize o Two Step no outro mapa.
+            Recomenda-se que você utilize o Two Step no outro mapa.
           </Note>
           <Note>
             Os tiros vão acontecer na desaceleração, sempre acima de 5000 RPM.
             Estouros no escapamento nessa faixa são normais; mantenha o
             escapamento em boas condições e evite usar o Two Step por longos
             períodos ou em locais fechados.
-          </Note>
+          </View>
         </View>
       </Card>
 
@@ -263,8 +244,7 @@ export function ConfigScreen() {
           label="Ativar Pops"
           description="Estouros no escapamento ao soltar o acelerador."
           value={popsEnabled}
-          onValueChange={setPopsEnabled}
-        />
+          onValueChange={setPopsEnabled} />
         <Note>
           Os estouros acontecem na desaceleração. Mantenha o escapamento em boas
           condições e evite uso prolongado em locais fechados.
@@ -276,11 +256,11 @@ export function ConfigScreen() {
           label="Ignição invertida"
           description="Inverte a referência do ponto de ignição."
           value={settings.ignitionInverted}
-          onValueChange={value => updateSettings({ ignitionInverted: value })}
+          onValueChange={value => updateSettings({ ignitionInverted: value }) }
         />
         <Note>
           Com a ignição invertida: acima de 0 atrasa o ponto e abaixo de 0
-          adianta o ponto. Use apenas se o módulo foi instalado com a referência
+          adianta o ponto. Use somente se o módulo foi instalado com a referência
           invertida.
         </Note>
 
@@ -290,7 +270,7 @@ export function ConfigScreen() {
           label="Desligar sonda"
           description="Desativa a leitura da sonda lambda."
           value={settings.lambdaOff}
-          onValueChange={value => updateSettings({ lambdaOff: value })}
+          onValueChange={value => updateSettings({ lambdaOff: value }) }
         />
         <Note>
           Sem a sonda, o módulo deixa de corrigir a mistura pela leitura de
@@ -299,13 +279,14 @@ export function ConfigScreen() {
         </Note>
       </Card>
 
+      <View style={styles.controlDivider} />
+
       <Card title="Troca de marcha">
         <SettingSwitch
           label="Aviso de troca no painel"
           description="Indica no dashboard quando trocar de marcha."
           value={gearShiftAlertEnabled}
-          onValueChange={setGearShiftAlertEnabled}
-        />
+          onValueChange={setGearShiftAlertEnabled} />
         <View style={styles.controlBlock}>
           <RpmSlider
             label="RPM de aviso"
@@ -325,7 +306,7 @@ export function ConfigScreen() {
 
       <FirmwareUpdateCard />
 
-      <SectionLabel index="05" title="Manutenção" />
+      <SectionLabel index="06" title="Manutenção" />
       <ModuleMaintenanceCard />
 
       <SectionLabel index="06" title="Segurança" />
@@ -339,8 +320,7 @@ export function ConfigScreen() {
         <Button
           label="Restaurar padrões"
           variant="ghost"
-          onPress={resetSettings}
-        />
+          onPress={resetSettings} />
       </View>
 
       <View style={styles.footer}>
@@ -353,7 +333,7 @@ export function ConfigScreen() {
       </View>
     </Screen>
   );
-}
+};
 
 const styles = StyleSheet.create({
   pageHeader: {
@@ -436,6 +416,10 @@ const styles = StyleSheet.create({
     height: 12,
     marginTop: 2,
     borderRadius: 1,
+    borderRadius: 1,
+    borderRadius: 1,
+    borderRadius: 1,
+    borderRadius: 1,
     backgroundColor: colors.borderStrong,
   },
   note: {
@@ -502,4 +486,4 @@ const styles = StyleSheet.create({
     ...typography.overline,
     fontSize: 9,
   },
-});
+);

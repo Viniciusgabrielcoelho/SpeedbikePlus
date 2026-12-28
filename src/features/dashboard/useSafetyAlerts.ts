@@ -25,6 +25,7 @@ export function useSafetyAlerts(): void {
     voltLevel: 'ok' as 'ok' | 'warning' | 'danger',
     lastTempAt: 0,
     lastVoltAt: 0,
+    lastUiAt: 0,
   });
 
   useEffect(() => {
@@ -79,6 +80,13 @@ export function useSafetyAlerts(): void {
           alert = candidate;
         }
       };
+
+      // Atualiza nível apenas a cada UI_UPDATE_INTERVAL_MS para reduzir operações na thread JS
+      if (now - current.lastUiAt < 500) {
+        // Ainda dentro do intervalo: apenas atualiza níveis internos sem disparar alerts/history
+        return;
+      }
+      current.lastUiAt = now;
 
       const tempEscalated =
         current.tempLevel === 'warning' && tempLevel === 'danger';
