@@ -7,7 +7,8 @@
 [![Tests](https://img.shields.io/badge/tests-59%2F59%20passing-brightgreen?style=flat-square)](#testes-lint-e-tipos)
 [![Platform](https://img.shields.io/badge/platform-Android%20%7C%20iOS-blue?style=flat-square)](#como-rodar)
 
-> 📱 **Baixe o APK mais recente:** [Releases → SpeedbikePlus-v1.0.apk](https://github.com/Viniciusgabrielcoelho/SpeedbikePlus/releases/latest)
+> 📱 **Página do projeto:** https://viniciusgabrielcoelho.github.io/SpeedbikePlus/
+> ⬇ **Baixar APK:** [SpeedbikePlus-v1.0.apk](https://github.com/Viniciusgabrielcoelho/SpeedbikePlus/releases/latest/download/SpeedbikePlus-v1.0.apk)
 
 App React Native (TypeScript) para controlar o módulo de injeção eletrônica
 Speedbike por BLE: telemetria ao vivo, Two Step, mapas, cockpit com mapa real e
@@ -16,6 +17,20 @@ configurações salvas no aparelho.
 O protocolo `TF` foi capturado do módulo real e está documentado em
 [`docs/PROTOCOL.md`](docs/PROTOCOL.md). `USE_MOCK_BLE = false`: a conexão usa o
 transporte BLE real.
+
+## 📸 Telas do app
+
+| Painel | Cockpit | Mapas |
+|--------|---------|-------|
+| ![Painel](docs/screenshots/novo_01_painel.png) | ![Cockpit](docs/screenshots/novo_02_cockpit.png) | ![Mapas](docs/screenshots/novo_03_mapas.png) |
+
+| Configurações | Perfil | Dispositivos |
+|---------------|--------|--------------|
+| ![Config](docs/screenshots/novo_04_config.png) | ![Perfil](docs/screenshots/novo_05_perfil.png) | ![Dispositivos](docs/screenshots/novo_07_devices.png) |
+
+| Ajustes |
+|---------|
+| ![Ajustes](docs/screenshots/novo_06_ajustes.png) |
 
 ## Requisitos
 
@@ -130,7 +145,7 @@ Detalhes de design system, arquitetura e camada BLE em
 - **Dispositivos** (`DevicesModal`): busca e lista de módulos BLE, conexão,
   indicação de sinal e reconexão ao último dispositivo.
 - **Segurança** (`PasswordModal`): PIN de 6 dígitos (criar, trocar, bloquear e
-  desbloquear). O `PinEntryModal` é reaproveitado pelo Painel e pelos Mapas.
+  desbloqueiar). O `PinEntryModal` é reaproveitado pelo Painel e pelos Mapas.
 - **Ajuste fino** (`SliderModal`): slider numérico com passo, precisão e
   entrada manual para ajustar parâmetros.
 
@@ -180,3 +195,7 @@ danificar o motor; valide sempre em ambiente controlado.
   (`© OpenStreetMap · OpenFreeMap`), sem chave de API. Ao traçar rota, o destino
   e a posição do GPS são enviados aos serviços públicos Nominatim e OSRM; evite
   traçar rotas se não concordar com esse envio.
+
+## Licença
+
+MIT — veja [LICENSE](LICENSE).
