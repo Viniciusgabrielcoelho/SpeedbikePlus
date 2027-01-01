@@ -125,8 +125,13 @@ describe('useSafetyAlerts', () => {
     );
   });
 
-  it('prioriza danger sobre warning quando temperatura e bateria disparam no mesmo tick', () => {
+  it('prioriza danger sobre warning quando temperatura e bateria disparam', () => {
     emitTelemetry({ temperature: 108, battery: 11.5 });
+    // Bateria exige leitura sustentada para nao alertar na queda da partida.
+    for (let i = 0; i < 8; i += 1) {
+      jest.advanceTimersByTime(500);
+      emitTelemetry({ temperature: 108, battery: 11.5 });
+    }
     expect(useAlertsStore.getState().active).toMatchObject({
       kind: 'temperature',
       severity: 'danger',

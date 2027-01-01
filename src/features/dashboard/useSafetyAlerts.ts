@@ -2,159 +2,115 @@ import { useEffect, useRef } from 'react';
 import { bleService } from '../../services/ble';
 import { useAlertsStore, type ActiveAlert } from '../../store/useAlertsStore';
 import { useHistoryStore } from '../../store/useHistoryStore';
+import {
+  createEngineHealthState,
+  evaluateEngineHealth,
+  pickHighestAlert,
+} from '../engineHealth/evaluate';
+import { useEngineHealthStore } from '../engineHealth/store';
+import type {
+  EngineAlertCandidate,
+  EngineChannel,
+  EngineHealthEvaluatorState,
+} from '../engineHealth/types';
+import { subscribeTelemetrySample } from '../telemetry/telemetryStream';
 
-const COOLDOWN_MS = 60_000;
+const CHANNELS: readonly EngineChannel[] = [
+  'temperature',
+  'duty',
+  'batteryLow',
+  'batteryOver',
+];
 
-// Histerese: entra no alerta num limiar, só sai bem abaixo dele.
-const TEMP_WARN_ON = 95;
-const TEMP_WARN_OFF = 87;
-const TEMP_DANGER_ON = 105;
-const TEMP_DANGER_OFF = 97;
-const VOLT_WARN_ON = 11.6;
-const VOLT_WARN_OFF = 12.2;
-const VOLT_DANGER_ON = 11.2;
-const VOLT_DANGER_OFF = 11.8;
+const UI_UPDATE_INTERVAL_MS = 500;
+const SNAPSHOT_INTERVAL_MS = 250;
 
 /**
- * Monitora temperatura do motor e tensão da bateria em tempo real,
- * registrando alertas no Histórico e expondo um banner não intrusivo.
+ * Monitora saúde do motor reaproveitando o único sistema de alertas do app
+ * (`useAlertsStore` + `useHistoryStore`). Sem throttle que perca histerese:
+ * todo frame atualiza o avaliador puro; só a publicação na UI é limitada.
  */
 export function useSafetyAlerts(): void {
-  const state = useRef({
-    tempLevel: 'ok' as 'ok' | 'warning' | 'danger',
-    voltLevel: 'ok' as 'ok' | 'warning' | 'danger',
-    lastTempAt: 0,
-    lastVoltAt: 0,
-    lastUiAt: 0,
-  });
+  const state = useRef<EngineHealthEvaluatorState>(createEngineHealthState());
+  const lastCandidates = useRef<
+    Partial<Record<EngineChannel, EngineAlertCandidate>>
+  >({});
+  const lastUiAt = useRef(0);
+  const lastSnapshotAt = useRef(0);
+  const lastLevels = useRef('');
+  const lastActiveMessage = useRef<string | null>(null);
 
   useEffect(() => {
-    const offTelemetry = bleService.onTelemetry(telemetry => {
-      const current = state.current;
-      const temp = telemetry.temperature;
-      const volt = telemetry.battery;
+    const offTelemetry = subscribeTelemetrySample(sample => {
+      const limits = useEngineHealthStore.getState().limits;
+      const result = evaluateEngineHealth(state.current, sample, limits);
+      state.current = result.state;
 
-      let tempLevel = current.tempLevel;
-      if (tempLevel === 'danger') {
-        if (temp < TEMP_DANGER_OFF) {
-          tempLevel = temp >= TEMP_WARN_ON ? 'warning' : 'ok';
-        }
-      } else if (tempLevel === 'warning') {
-        if (temp >= TEMP_DANGER_ON) {
-          tempLevel = 'danger';
-        } else if (temp < TEMP_WARN_OFF) {
-          tempLevel = 'ok';
-        }
-      } else if (temp >= TEMP_DANGER_ON) {
-        tempLevel = 'danger';
-      } else if (temp >= TEMP_WARN_ON) {
-        tempLevel = 'warning';
+      const store = useEngineHealthStore.getState();
+      if (result.events.length > 0) {
+        store.applyEventDeltas(result.events);
+      }
+      if (result.sensorEvents.length > 0) {
+        store.applySensorDeltas(result.sensorEvents);
       }
 
-      let voltLevel = current.voltLevel;
-      if (volt > 0) {
-        if (voltLevel === 'danger') {
-          if (volt >= VOLT_DANGER_OFF) {
-            voltLevel = volt <= VOLT_WARN_ON ? 'warning' : 'ok';
-          }
-        } else if (voltLevel === 'warning') {
-          if (volt <= VOLT_DANGER_ON) {
-            voltLevel = 'danger';
-          } else if (volt >= VOLT_WARN_OFF) {
-            voltLevel = 'ok';
-          }
-        } else if (volt <= VOLT_DANGER_ON) {
-          voltLevel = 'danger';
-        } else if (volt <= VOLT_WARN_ON) {
-          voltLevel = 'warning';
-        }
+      for (const candidate of result.emitted) {
+        lastCandidates.current[candidate.channel] = candidate;
+        useHistoryStore.getState().addEntry({
+          type: 'maintenance',
+          title: candidate.historyTitle,
+          description: candidate.historyDescription,
+        });
       }
 
       const now = Date.now();
-      let alert: ActiveAlert | null = null;
-      const pickAlert = (candidate: ActiveAlert) => {
-        if (
-          !alert ||
-          (candidate.severity === 'danger' && alert.severity !== 'danger')
-        ) {
-          alert = candidate;
+      const activeCandidates: EngineAlertCandidate[] = [];
+      for (const channel of CHANNELS) {
+        if (result.snapshot.levels[channel] !== 'ok') {
+          const cached = lastCandidates.current[channel];
+          if (cached) {
+            activeCandidates.push(cached);
+          }
+        } else {
+          delete lastCandidates.current[channel];
         }
-      };
-
-      // Atualiza nível apenas a cada UI_UPDATE_INTERVAL_MS para reduzir operações na thread JS
-      if (now - current.lastUiAt < 500) {
-        // Ainda dentro do intervalo: apenas atualiza níveis internos sem disparar alerts/history
-        return;
       }
-      current.lastUiAt = now;
+      const highest = pickHighestAlert(activeCandidates);
+      const active: ActiveAlert | null = highest ? highest.alert : null;
+      const message = active
+        ? `${active.kind}:${active.severity}:${active.message}`
+        : null;
 
-      const tempEscalated =
-        current.tempLevel === 'warning' && tempLevel === 'danger';
+      const levels = CHANNELS.map(ch => result.snapshot.levels[ch]).join(',');
       if (
-        tempLevel !== 'ok' &&
-        tempLevel !== current.tempLevel &&
-        (tempEscalated || now - current.lastTempAt >= COOLDOWN_MS)
+        result.emitted.length > 0 ||
+        levels !== lastLevels.current ||
+        now - lastSnapshotAt.current >= SNAPSHOT_INTERVAL_MS
       ) {
-        current.lastTempAt = now;
-        const severity = tempLevel === 'danger' ? 'danger' : 'warning';
-        useHistoryStore.getState().addEntry({
-          type: 'maintenance',
-          title:
-            severity === 'danger'
-              ? 'Superaquecimento do motor'
-              : 'Temperatura alta do motor',
-          description: `${Math.round(temp)} °C · limite ${TEMP_WARN_ON} °C`,
-        });
-        pickAlert({
-          kind: 'temperature',
-          severity,
-          message: `Motor a ${Math.round(temp)} °C`,
-        });
+        lastSnapshotAt.current = now;
+        lastLevels.current = levels;
+        store.setSnapshot(result.snapshot);
       }
 
-      const voltEscalated =
-        current.voltLevel === 'warning' && voltLevel === 'danger';
+      // Publica na UI no máximo a cada 500 ms, mas sem perder níveis internos
+      // nem escalações warning -> danger (que já furam o cooldown no avaliador).
       if (
-        voltLevel !== 'ok' &&
-        voltLevel !== current.voltLevel &&
-        (voltEscalated || now - current.lastVoltAt >= COOLDOWN_MS)
+        message !== lastActiveMessage.current &&
+        (highest?.severity === 'danger' || now - lastUiAt.current >= UI_UPDATE_INTERVAL_MS)
       ) {
-        current.lastVoltAt = now;
-        const severity = voltLevel === 'danger' ? 'danger' : 'warning';
-        useHistoryStore.getState().addEntry({
-          type: 'maintenance',
-          title:
-            severity === 'danger' ? 'Tensão crítica da bateria' : 'Bateria baixa',
-          description: `${volt.toFixed(1)} V · verifique carga e alternador`,
-        });
-        pickAlert({
-          kind: 'battery',
-          severity,
-          message: `Bateria a ${volt.toFixed(1)} V`,
-        });
-      }
-
-      current.tempLevel = tempLevel;
-      current.voltLevel = voltLevel;
-
-      const active = useAlertsStore.getState().active;
-      if (alert) {
-        useAlertsStore.getState().setActive(alert);
-      } else if (
-        tempLevel === 'ok' &&
-        voltLevel === 'ok' &&
-        active !== null
-      ) {
-        useAlertsStore.getState().setActive(null);
+        lastUiAt.current = now;
+        lastActiveMessage.current = message;
+        useAlertsStore.getState().setActive(active);
       }
     });
 
     const offConnection = bleService.onConnectionChange(connected => {
-      state.current.lastTempAt = 0;
-      state.current.lastVoltAt = 0;
       if (!connected) {
-        state.current.tempLevel = 'ok';
-        state.current.voltLevel = 'ok';
+        state.current = createEngineHealthState();
+        lastCandidates.current = {};
+        lastActiveMessage.current = null;
+        lastLevels.current = '';
+        useEngineHealthStore.getState().setSnapshot(null);
         useAlertsStore.getState().setActive(null);
       }
     });
@@ -162,6 +118,9 @@ export function useSafetyAlerts(): void {
     return () => {
       offTelemetry();
       offConnection();
+      state.current = createEngineHealthState();
+      lastCandidates.current = {};
+      lastActiveMessage.current = null;
       useAlertsStore.getState().setActive(null);
     };
   }, []);
