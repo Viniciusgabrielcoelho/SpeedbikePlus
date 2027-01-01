@@ -71,6 +71,23 @@ export function useSafetyAlerts(): void {
       }
 
       const now = Date.now();
+      const prevTempLevel = current.tempLevel;
+      const prevVoltLevel = current.voltLevel;
+      const tempEscalated = prevTempLevel === 'warning' && tempLevel === 'danger';
+      const voltEscalated = prevVoltLevel === 'warning' && voltLevel === 'danger';
+      const withinThrottle = now - current.lastUiAt < 500;
+
+      // Commita histerese em todo tick, antes do throttle. Retornar antes de
+      // commitar perdia transições entre ticks e deixava o estado defasado.
+      current.tempLevel = tempLevel;
+      current.voltLevel = voltLevel;
+
+      // Escalação warning -> danger fura o throttle e o cooldown.
+      if (withinThrottle && !tempEscalated && !voltEscalated) {
+        return;
+      }
+      current.lastUiAt = now;
+
       let alert: ActiveAlert | null = null;
       const pickAlert = (candidate: ActiveAlert) => {
         if (
@@ -81,18 +98,9 @@ export function useSafetyAlerts(): void {
         }
       };
 
-      // Atualiza nível apenas a cada UI_UPDATE_INTERVAL_MS para reduzir operações na thread JS
-      if (now - current.lastUiAt < 500) {
-        // Ainda dentro do intervalo: apenas atualiza níveis internos sem disparar alerts/history
-        return;
-      }
-      current.lastUiAt = now;
-
-      const tempEscalated =
-        current.tempLevel === 'warning' && tempLevel === 'danger';
       if (
         tempLevel !== 'ok' &&
-        tempLevel !== current.tempLevel &&
+        tempLevel !== prevTempLevel &&
         (tempEscalated || now - current.lastTempAt >= COOLDOWN_MS)
       ) {
         current.lastTempAt = now;
@@ -112,11 +120,9 @@ export function useSafetyAlerts(): void {
         });
       }
 
-      const voltEscalated =
-        current.voltLevel === 'warning' && voltLevel === 'danger';
       if (
         voltLevel !== 'ok' &&
-        voltLevel !== current.voltLevel &&
+        voltLevel !== prevVoltLevel &&
         (voltEscalated || now - current.lastVoltAt >= COOLDOWN_MS)
       ) {
         current.lastVoltAt = now;
@@ -133,9 +139,6 @@ export function useSafetyAlerts(): void {
           message: `Bateria a ${volt.toFixed(1)} V`,
         });
       }
-
-      current.tempLevel = tempLevel;
-      current.voltLevel = voltLevel;
 
       const active = useAlertsStore.getState().active;
       if (alert) {
