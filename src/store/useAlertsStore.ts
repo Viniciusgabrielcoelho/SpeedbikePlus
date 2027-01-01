@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 
 export interface ActiveAlert {
-  kind: 'temperature' | 'battery';
+  kind: 'temperature' | 'battery' | 'duty';
   severity: 'warning' | 'danger';
   message: string;
 }
