@@ -20,6 +20,7 @@ export type RootStackParamList = {
   History: undefined;
   Maintenance: undefined;
   Settings: undefined;
+  RideTools: undefined;
   About: undefined;
   Terms: undefined;
   Support: undefined;

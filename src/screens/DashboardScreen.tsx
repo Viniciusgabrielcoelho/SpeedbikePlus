@@ -309,6 +309,16 @@ export function DashboardScreen() {
         />
       </View>
 
+      <Card
+        title="Funções de pilotagem"
+        subtitle="Saúde do motor, marcha estimada e cronômetro de arrancada. Leitura do app, sem enviar comandos ao módulo.">
+        <Button
+          label="Abrir Pilotagem"
+          variant="secondary"
+          onPress={() => navigation.navigate('RideTools')}
+        />
+      </Card>
+
       <ModulePasswordModal
         visible={moduleAuthRequired}
         loading={authenticatingModule}

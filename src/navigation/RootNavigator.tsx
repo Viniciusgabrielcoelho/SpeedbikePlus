@@ -24,6 +24,7 @@ import {
   MapsScreen,
   PasswordModal,
   ProfileScreen,
+  RideToolsScreen,
   SettingsScreen,
   SignUpScreen,
   SliderModal,
@@ -195,6 +196,11 @@ export function RootNavigator() {
               name="Settings"
               component={SettingsScreen}
               options={{ headerShown: true, title: 'Ajustes' }}
+            />
+            <Stack.Screen
+              name="RideTools"
+              component={RideToolsScreen}
+              options={{ headerShown: true, title: 'Pilotagem' }}
             />
             <Stack.Screen
               name="About"

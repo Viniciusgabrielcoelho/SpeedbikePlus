@@ -10,6 +10,7 @@ export { MaintenanceScreen } from './MaintenanceScreen';
 export { MapsScreen } from './MapsScreen';
 export { PasswordModal } from './PasswordModal';
 export { ProfileScreen } from './ProfileScreen';
+export { RideToolsScreen } from './RideToolsScreen';
 export { SettingsScreen } from './SettingsScreen';
 export { SignUpScreen } from './SignUpScreen';
 export { SliderModal } from './SliderModal';
